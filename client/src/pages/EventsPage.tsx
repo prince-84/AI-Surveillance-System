@@ -4,8 +4,9 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Input } from "@/components/ui/input";
 import { useState } from "react";
-import { Clock, User, Car, Package, AlertTriangle, Users } from "lucide-react";
+import { Clock, User, Car, Package, AlertTriangle, Users, Calendar } from "lucide-react";
 
 const eventTypeConfig: Record<string, { label: string; icon: any; color: string }> = {
   person_entered: { label: "Person Entered Area", icon: User, color: "bg-blue-500" },
@@ -19,6 +20,7 @@ const eventTypeConfig: Record<string, { label: string; icon: any; color: string 
 export default function EventsPage() {
   const [selectedVideo, setSelectedVideo] = useState<string>("all");
   const [selectedType, setSelectedType] = useState<string>("all");
+  const [dateFilter, setDateFilter] = useState<string>("");
 
   const { data: videos } = useQuery<Video[]>({
     queryKey: ["/api/videos"],
@@ -31,6 +33,15 @@ export default function EventsPage() {
   const filteredEvents = events?.filter((event) => {
     if (selectedVideo !== "all" && event.videoId !== selectedVideo) return false;
     if (selectedType !== "all" && event.type !== selectedType) return false;
+    
+    if (dateFilter) {
+      const video = videos?.find(v => v.id === event.videoId);
+      if (video && video.recordedAt) {
+        const recordedDate = new Date(video.recordedAt).toISOString().split('T')[0];
+        if (recordedDate !== dateFilter) return false;
+      }
+    }
+    
     return true;
   }) || [];
 
@@ -42,8 +53,8 @@ export default function EventsPage() {
 
   if (isLoading) {
     return (
-      <div className="p-8 max-w-4xl mx-auto">
-        <h1 className="text-3xl font-bold mb-8">Event Timeline</h1>
+      <div className="container mx-auto p-6 max-w-5xl">
+        <h1 className="text-3xl font-bold mb-6">Event Timeline</h1>
         <div className="space-y-4">
           {[1, 2, 3].map((i) => (
             <Skeleton key={i} className="h-32 w-full" />
@@ -55,33 +66,33 @@ export default function EventsPage() {
 
   if (!events || events.length === 0) {
     return (
-      <div className="p-8 max-w-4xl mx-auto">
-        <h1 className="text-3xl font-bold mb-8">Event Timeline</h1>
-        <Card className="p-16">
-          <div className="text-center">
-            <Clock className="w-20 h-20 mx-auto mb-4 text-muted-foreground opacity-40" />
+      <div className="container mx-auto p-6 max-w-5xl">
+        <h1 className="text-3xl font-bold mb-6">Event Timeline</h1>
+        <Card>
+          <CardContent className="flex flex-col items-center justify-center py-16">
+            <Clock className="w-16 h-16 mb-4 text-muted-foreground" />
             <h3 className="text-lg font-semibold mb-2">No events detected yet</h3>
-            <p className="text-sm text-muted-foreground max-w-md mx-auto">
-              Upload and process a video to see detected events appear here
+            <p className="text-sm text-muted-foreground text-center max-w-md">
+              Process videos to see detected events appear here
             </p>
-          </div>
+          </CardContent>
         </Card>
       </div>
     );
   }
 
   return (
-    <div className="p-8 max-w-4xl mx-auto">
-      <div className="mb-8">
+    <div className="container mx-auto p-6 max-w-5xl">
+      <div className="mb-6">
         <h1 className="text-3xl font-bold mb-2">Event Timeline</h1>
         <p className="text-muted-foreground">
           View all detected events with timestamp details
         </p>
       </div>
 
-      <div className="sticky top-0 z-10 bg-background pb-4 flex gap-3 mb-6">
+      <div className="sticky top-0 z-10 bg-background pb-4 grid grid-cols-1 md:grid-cols-3 gap-3 mb-6">
         <Select value={selectedVideo} onValueChange={setSelectedVideo}>
-          <SelectTrigger className="w-64" data-testid="select-video-filter">
+          <SelectTrigger data-testid="select-video-filter">
             <SelectValue placeholder="Filter by video" />
           </SelectTrigger>
           <SelectContent>
@@ -95,7 +106,7 @@ export default function EventsPage() {
         </Select>
 
         <Select value={selectedType} onValueChange={setSelectedType}>
-          <SelectTrigger className="w-64" data-testid="select-type-filter">
+          <SelectTrigger data-testid="select-type-filter">
             <SelectValue placeholder="Filter by type" />
           </SelectTrigger>
           <SelectContent>
@@ -107,6 +118,18 @@ export default function EventsPage() {
             ))}
           </SelectContent>
         </Select>
+
+        <div className="relative">
+          <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+          <Input
+            type="date"
+            value={dateFilter}
+            onChange={(e) => setDateFilter(e.target.value)}
+            placeholder="Filter by date"
+            className="pl-10"
+            data-testid="input-date-filter"
+          />
+        </div>
       </div>
 
       <div className="relative">
