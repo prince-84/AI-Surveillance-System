@@ -9,6 +9,7 @@ import sharp from "sharp";
 import { storage } from "./storage";
 import { ObjectStorageService } from "./objectStorage";
 import { generateIncidentReport } from "./geminiService";
+import { analyzeImageWithSmolVLM, analyzeBatchWithSmolVLM, generateSmolVLMReport, type SmolVLMDetection } from "./smolvlm_api";
 
 const execPromise = promisify(exec);
 const __filename = fileURLToPath(import.meta.url);
@@ -237,68 +238,84 @@ export async function processVideo(videoId: string, videoPath: string) {
       const snapshotsDir = path.join(tempDir, 'snapshots');
       fs.mkdirSync(snapshotsDir, { recursive: true });
       
-      console.log(`Processing ${frames.length} frames with batch YOLO...`);
+      console.log(`Processing ${frames.length} frames with SmolVLM vision-language analysis...`);
       const allEvents: any[] = [];
+      const smolVLMAnalyses: SmolVLMDetection[] = [];
       const objectStorage = new ObjectStorageService();
       
-      // Run YOLO on all frames at once (model loads once, processes all)
-      console.log('[YOLO] Starting batch inference...');
-      const batchResults = await runYOLOBatch(frames);
-      console.log(`[YOLO] Batch inference complete for ${Object.keys(batchResults).length} frames`);
+      // Run SmolVLM on all frames (sequential with rate limiting)
+      console.log('[SmolVLM] Starting batch vision analysis...');
+      const smolVLMPrompt = `Analyze this surveillance camera frame. Describe what you see:
+- People: count, activities, clothing
+- Vehicles: types, colors, positions  
+- Objects: notable items
+- Behavior: any unusual or suspicious activity
+Keep response under 150 words.`;
+      
+      const batchResults = await analyzeBatchWithSmolVLM(frames, smolVLMPrompt);
+      console.log(`[SmolVLM] Batch analysis complete for ${Object.keys(batchResults).length} frames`);
       
       for (let i = 0; i < frames.length; i++) {
         const framePath = frames[i];
         const frameNumber = i + 1;
         const timestamp = Math.floor((frameNumber / frames.length) * duration);
         
-        const detections = batchResults[framePath] || [];
+        const smolVLMResult = batchResults[framePath];
         
-        if (detections.length > 0) {
-          const eventData = analyzeDetections(detections, frameNumber, timestamp);
+        if (smolVLMResult && smolVLMResult.confidence > 0.3) {
+          smolVLMAnalyses.push(smolVLMResult);
           
-          if (eventData) {
-            // Create annotated snapshot with bounding boxes
-            const snapshotFilename = `event_${videoId}_${frameNumber}_${Date.now()}.jpg`;
-            const snapshotPath = path.join(snapshotsDir, snapshotFilename);
-            
-            console.log(`[SNAPSHOT] Creating annotated snapshot: ${snapshotFilename}`);
-            await annotateImage(framePath, detections, snapshotPath);
-            console.log(`[SNAPSHOT] Annotated image created at: ${snapshotPath}`);
-            
-            // Upload snapshot to object storage
-            const snapshotBuffer = fs.readFileSync(snapshotPath);
-            const storagePath = `events/${snapshotFilename}`;
-            console.log(`[SNAPSHOT] Uploading to storage path: ${storagePath}`);
-            const uploadedPath = await objectStorage.uploadFile(storagePath, snapshotBuffer, 'image/jpeg');
-            console.log(`[SNAPSHOT] Successfully uploaded to: ${uploadedPath}`);
-            
-            // Create accessible URL for frontend
-            const thumbnailUrl = `/api/files/${storagePath}`;
-            console.log(`[SNAPSHOT] Thumbnail URL for DB: ${thumbnailUrl}`);
-            
-            const event = await storage.createEvent({
-              videoId,
-              type: eventData.type as any,
-              timestamp,
-              confidence: eventData.confidence,
-              description: eventData.description,
-              frameNumber,
-              framePath: null,
-              thumbnailPath: thumbnailUrl,
-              detections: detections as any,
-            });
-            
-            allEvents.push(event);
+          // Determine event type from SmolVLM analysis
+          const analysis = smolVLMResult.analysis.toLowerCase();
+          let eventType = 'unknown_object';
+          
+          if (analysis.includes('person') || analysis.includes('people')) {
+            const personCount = analysis.match(/(\d+)\s+(person|people)/i);
+            if (personCount && parseInt(personCount[1]) >= 3) {
+              eventType = 'multiple_people';
+            } else {
+              eventType = 'person_entered';
+            }
+          } else if (analysis.includes('vehicle') || analysis.includes('car') || analysis.includes('motorcycle')) {
+            eventType = 'vehicle_detected';
+          } else if (analysis.includes('suspicious') || analysis.includes('unusual')) {
+            eventType = 'suspicious_movement';
+          } else if (analysis.includes('bag') || analysis.includes('package') || analysis.includes('unattended')) {
+            eventType = 'object_left_behind';
           }
+          
+          // Upload frame as snapshot (no annotations needed - SmolVLM provides description)
+          const snapshotFilename = `event_${videoId}_${frameNumber}_${Date.now()}.jpg`;
+          const snapshotBuffer = fs.readFileSync(framePath);
+          const storagePath = `events/${snapshotFilename}`;
+          
+          console.log(`[SmolVLM] Uploading snapshot for frame ${frameNumber}: ${storagePath}`);
+          await objectStorage.uploadFile(storagePath, snapshotBuffer, 'image/jpeg');
+          
+          const thumbnailUrl = `/api/files/${storagePath}`;
+          
+          const event = await storage.createEvent({
+            videoId,
+            type: eventType as any,
+            timestamp,
+            confidence: Math.round(smolVLMResult.confidence * 100),
+            description: smolVLMResult.description,
+            frameNumber,
+            framePath: null,
+            thumbnailPath: thumbnailUrl,
+            detections: [{ analysis: smolVLMResult.analysis }] as any,
+          });
+          
+          allEvents.push(event);
         }
       }
       
       console.log(`Created ${allEvents.length} events`);
       
-      if (allEvents.length > 0) {
+      if (allEvents.length > 0 && smolVLMAnalyses.length > 0) {
         const video = await storage.getVideo(videoId);
-        console.log('Generating AI report...');
-        const reportData = await generateIncidentReport(allEvents, video?.originalName || 'Video');
+        console.log('Generating SmolVLM-powered AI report...');
+        const reportData = await generateSmolVLMReport(smolVLMAnalyses, video?.originalName || 'Video');
         
         await storage.createReport({
           videoId,
