@@ -90,7 +90,11 @@ export default async function runApp(
     port,
     host: "0.0.0.0",
     reusePort: true,
-  }, () => {
+  }, async () => {
     log(`serving on port ${port}`);
+    
+    // Start automatic recording scheduler
+    const { scheduler } = await import('./scheduler');
+    await scheduler.start();
   });
 }
