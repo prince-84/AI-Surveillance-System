@@ -150,7 +150,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const ffmpeg = spawn('ffmpeg', [
           '-rtsp_transport', 'tcp',
           '-i', fullRtspUrl,
-          '-c', 'copy',
+          '-c:v', 'copy',        // Copy video without re-encoding (fast)
+          '-c:a', 'aac',         // Convert audio to AAC (MP4 compatible)
+          '-b:a', '128k',        // Audio bitrate
           '-t', String(durationSeconds), // Use actual duration
           tempVideoPath
         ]);
