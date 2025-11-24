@@ -2,220 +2,245 @@
 import sys
 import json
 import os
-
-# Try to import CV2 with proper error handling
-try:
-    import cv2
-    import numpy as np
-    OPENCV_AVAILABLE = True
-except ImportError as e:
-    print(f"OpenCV import error: {e}", file=sys.stderr)
-    OPENCV_AVAILABLE = False
-
+import tempfile
+from pathlib import Path
+from urllib import request
+import numpy as np
 from PIL import Image
 
-def detect_with_opencv(frame_path, frame_width, frame_height):
-    """
-    Real object detection using OpenCV's built-in capabilities.
-    Uses contour detection and basic image analysis instead of deep learning.
-    """
+try:
+    import onnxruntime as ort
+    ONNX_AVAILABLE = True
+except ImportError:
+    ONNX_AVAILABLE = False
+    print("ONNX Runtime not available", file=sys.stderr)
+
+# COCO class names (80 classes)
+CLASSES = [
+    "person", "bicycle", "car", "motorcycle", "airplane", "bus", "train", "truck",
+    "boat", "traffic light", "fire hydrant", "stop sign", "parking meter", "bench",
+    "bird", "cat", "dog", "horse", "sheep", "cow", "elephant", "bear", "zebra",
+    "giraffe", "backpack", "umbrella", "handbag", "tie", "suitcase", "frisbee",
+    "skis", "snowboard", "sports ball", "kite", "baseball bat", "baseball glove",
+    "skateboard", "surfboard", "tennis racket", "bottle", "wine glass", "cup",
+    "fork", "knife", "spoon", "bowl", "banana", "apple", "sandwich", "orange",
+    "broccoli", "carrot", "hot dog", "pizza", "donut", "cake", "chair", "couch",
+    "potted plant", "bed", "dining table", "toilet", "tv", "laptop", "mouse",
+    "remote", "keyboard", "cell phone", "microwave", "oven", "toaster", "sink",
+    "refrigerator", "book", "clock", "vase", "scissors", "teddy bear", "hair drier",
+    "toothbrush"
+]
+
+# Model cache directory
+MODEL_DIR = Path(tempfile.gettempdir()) / 'yolo_models'
+MODEL_DIR.mkdir(exist_ok=True)
+MODEL_PATH = MODEL_DIR / 'yolov8n.onnx'
+
+# YOLOv8n ONNX model URL (lightweight, ~6MB)
+MODEL_URL = 'https://github.com/ultralytics/assets/releases/download/v8.3.0/yolov8n.onnx'
+
+def download_model():
+    """Download YOLOv8n ONNX model if not present"""
+    if MODEL_PATH.exists():
+        return
+    
+    print(f"Downloading YOLOv8n ONNX model (~6MB)...", file=sys.stderr)
     try:
-        # Load image
-        img = cv2.imread(frame_path)
-        if img is None:
-            return []
+        request.urlretrieve(MODEL_URL, MODEL_PATH)
+        print(f"Model downloaded successfully to {MODEL_PATH}", file=sys.stderr)
+    except Exception as e:
+        print(f"Failed to download model: {e}", file=sys.stderr)
+        raise
+
+def preprocess_image(image_path, input_size=(640, 640)):
+    """
+    Preprocess image for YOLOv8 ONNX model.
+    Returns: preprocessed tensor, original image shape
+    """
+    # Load image
+    img = Image.open(image_path).convert('RGB')
+    orig_width, orig_height = img.size
+    
+    # Resize with padding (letterbox)
+    img_resized = img.resize(input_size, Image.Resampling.BILINEAR)
+    
+    # Convert to numpy array and normalize
+    img_array = np.array(img_resized).astype(np.float32) / 255.0
+    
+    # Transpose to CHW format (channels, height, width)
+    img_array = img_array.transpose(2, 0, 1)
+    
+    # Add batch dimension
+    img_array = np.expand_dims(img_array, axis=0)
+    
+    return img_array, (orig_width, orig_height)
+
+def postprocess_detections(outputs, orig_shape, conf_threshold=0.5, iou_threshold=0.4):
+    """
+    Postprocess YOLOv8 ONNX outputs to get bounding boxes.
+    
+    YOLOv8 output format: (1, 84, 8400)
+    - 84 = 4 bbox coords + 80 class scores
+    - 8400 = number of predictions
+    """
+    predictions = outputs[0]  # Shape: (1, 84, 8400)
+    predictions = predictions[0]  # Remove batch dimension: (84, 8400)
+    predictions = predictions.T  # Transpose to (8400, 84)
+    
+    orig_width, orig_height = orig_shape
+    
+    # Extract boxes and scores
+    boxes = predictions[:, :4]  # (8400, 4) - x_center, y_center, width, height
+    scores = predictions[:, 4:]  # (8400, 80) - class scores
+    
+    # Get class IDs and confidences
+    class_ids = np.argmax(scores, axis=1)
+    confidences = np.max(scores, axis=1)
+    
+    # Filter by confidence threshold
+    mask = confidences > conf_threshold
+    boxes = boxes[mask]
+    class_ids = class_ids[mask]
+    confidences = confidences[mask]
+    
+    if len(boxes) == 0:
+        return []
+    
+    # Convert from center format to corner format
+    x_center = boxes[:, 0]
+    y_center = boxes[:, 1]
+    width = boxes[:, 2]
+    height = boxes[:, 3]
+    
+    x1 = x_center - width / 2
+    y1 = y_center - height / 2
+    x2 = x_center + width / 2
+    y2 = y_center + height / 2
+    
+    # Scale to original image size (YOLOv8 outputs normalized coords)
+    x1 = x1 * orig_width / 640
+    y1 = y1 * orig_height / 640
+    x2 = x2 * orig_width / 640
+    y2 = y2 * orig_height / 640
+    
+    # Convert to x, y, w, h
+    boxes_xyxy = np.stack([x1, y1, x2, y2], axis=1)
+    
+    # Apply Non-Maximum Suppression
+    indices = nms(boxes_xyxy, confidences, iou_threshold)
+    
+    # Build final detections
+    detections = []
+    for idx in indices:
+        x1, y1, x2, y2 = boxes_xyxy[idx]
+        w = x2 - x1
+        h = y2 - y1
         
-        height, width = img.shape[:2]
+        # Clamp to image bounds
+        x1 = max(0, int(x1))
+        y1 = max(0, int(y1))
+        w = min(int(w), orig_width - x1)
+        h = min(int(h), orig_height - y1)
         
-        # Convert to grayscale
-        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-        
-        # Apply adaptive thresholding to detect objects
-        blurred = cv2.GaussianBlur(gray, (5, 5), 0)
-        edges = cv2.Canny(blurred, 50, 150)
-        
-        # Find contours
-        contours, _ = cv2.findContours(edges, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        
-        detections = []
-        
-        # Filter and classify contours
-        for contour in contours:
-            # Get bounding box
-            x, y, w, h = cv2.boundingRect(contour)
-            
-            # Filter out very small detections (noise)
-            min_area = (width * height) * 0.001  # 0.1% of frame
-            if w * h < min_area:
-                continue
-            
-            # Filter out very large detections (likely background)
-            max_area = (width * height) * 0.5  # 50% of frame
-            if w * h > max_area:
-                continue
-            
-            # Classify based on aspect ratio and position
-            aspect_ratio = w / h if h > 0 else 0
-            vertical_position = y / height
-            
-            # Person detection: vertical objects in lower 70% of frame
-            if 0.3 < aspect_ratio < 0.8 and vertical_position > 0.3:
-                obj_class = 'person'
-                confidence = 0.65
-            # Vehicle detection: horizontal objects
-            elif aspect_ratio > 1.2 and w > width * 0.1:
-                if aspect_ratio > 2.0:
-                    obj_class = 'car'
-                else:
-                    obj_class = 'motorcycle'
-                confidence = 0.70
-            # Small objects on ground
-            elif vertical_position > 0.6 and w < width * 0.1:
-                obj_class = 'bag'
-                confidence = 0.60
-            else:
-                # Generic object
-                obj_class = 'unknown'
-                confidence = 0.55
-            
-            # Ensure bbox is within bounds
-            x = max(0, x)
-            y = max(0, y)
-            w = min(w, width - x)
-            h = min(h, height - y)
-            
-            detection = {
-                'class': obj_class,
-                'confidence': round(confidence, 2),
-                'bbox': {
-                    'x': int(x),
-                    'y': int(y),
-                    'width': int(w),
-                    'height': int(h)
-                }
+        detection = {
+            'class': CLASSES[class_ids[idx]],
+            'confidence': round(float(confidences[idx]), 2),
+            'bbox': {
+                'x': x1,
+                'y': y1,
+                'width': w,
+                'height': h
             }
-            detections.append(detection)
-        
-        # Limit to top 10 most significant detections
-        detections.sort(key=lambda d: d['bbox']['width'] * d['bbox']['height'], reverse=True)
-        return detections[:10]
-        
-    except Exception as e:
-        print(f"OpenCV detection error: {e}", file=sys.stderr)
-        return []
+        }
+        detections.append(detection)
+    
+    return detections
 
-def detect_with_pil(frame_path, frame_width, frame_height):
+def nms(boxes, scores, iou_threshold):
     """
-    Fallback detection using PIL for basic image analysis.
-    Analyzes image characteristics to make informed detections.
+    Non-Maximum Suppression
+    boxes: (N, 4) array of [x1, y1, x2, y2]
+    scores: (N,) array of confidence scores
     """
+    # Sort by score descending
+    indices = np.argsort(scores)[::-1]
+    
+    keep = []
+    while len(indices) > 0:
+        current = indices[0]
+        keep.append(current)
+        
+        if len(indices) == 1:
+            break
+        
+        # Calculate IoU with remaining boxes
+        current_box = boxes[current]
+        other_boxes = boxes[indices[1:]]
+        
+        iou = calculate_iou(current_box, other_boxes)
+        
+        # Keep boxes with IoU less than threshold
+        indices = indices[1:][iou < iou_threshold]
+    
+    return keep
+
+def calculate_iou(box, boxes):
+    """Calculate IoU between one box and multiple boxes"""
+    # box: (4,) - [x1, y1, x2, y2]
+    # boxes: (N, 4) - [[x1, y1, x2, y2], ...]
+    
+    x1 = np.maximum(box[0], boxes[:, 0])
+    y1 = np.maximum(box[1], boxes[:, 1])
+    x2 = np.minimum(box[2], boxes[:, 2])
+    y2 = np.minimum(box[3], boxes[:, 3])
+    
+    intersection = np.maximum(0, x2 - x1) * np.maximum(0, y2 - y1)
+    
+    box_area = (box[2] - box[0]) * (box[3] - box[1])
+    boxes_area = (boxes[:, 2] - boxes[:, 0]) * (boxes[:, 3] - boxes[:, 1])
+    
+    union = box_area + boxes_area - intersection
+    
+    iou = intersection / (union + 1e-6)
+    
+    return iou
+
+def detect_with_yolov8_onnx(frame_path):
+    """
+    Run YOLOv8 ONNX inference on image
+    """
+    if not ONNX_AVAILABLE:
+        print("ONNX Runtime not available, cannot run YOLOv8", file=sys.stderr)
+        return []
+    
     try:
-        img = Image.open(frame_path)
-        width, height = img.size
+        # Download model if needed
+        download_model()
         
-        # Convert to RGB if needed
-        if img.mode != 'RGB':
-            img = img.convert('RGB')
+        # Load ONNX model
+        session = ort.InferenceSession(
+            str(MODEL_PATH),
+            providers=['CPUExecutionProvider']
+        )
         
-        # Get image statistics
-        img_array = list(img.getdata())
-        pixels = len(img_array)
+        # Preprocess image
+        input_tensor, orig_shape = preprocess_image(frame_path)
         
-        # Analyze brightness variations (motion indicators)
-        brightness_values = [sum(pixel) / 3 for pixel in img_array]
-        avg_brightness = sum(brightness_values) / pixels
-        brightness_std = (sum((b - avg_brightness) ** 2 for b in brightness_values) / pixels) ** 0.5
+        # Run inference
+        input_name = session.get_inputs()[0].name
+        outputs = session.run(None, {input_name: input_tensor})
         
-        detections = []
+        # Postprocess detections
+        detections = postprocess_detections(outputs, orig_shape)
         
-        # High variance = likely movement/objects present
-        if brightness_std > 30:
-            # Sample detection based on image characteristics
-            # This is more sophisticated than pure random
-            
-            # Divide image into grid and analyze each section
-            grid_size = 3
-            cell_width = width // grid_size
-            cell_height = height // grid_size
-            
-            for row in range(grid_size):
-                for col in range(grid_size):
-                    # Calculate cell brightness
-                    cell_x = col * cell_width
-                    cell_y = row * cell_height
-                    
-                    # Sample pixels from this cell
-                    cell_pixels = []
-                    for y in range(cell_y, min(cell_y + cell_height, height), 10):
-                        for x in range(cell_x, min(cell_x + cell_width, width), 10):
-                            try:
-                                pixel = img.getpixel((x, y))
-                                cell_pixels.append(sum(pixel) / 3)
-                            except:
-                                continue
-                    
-                    if not cell_pixels:
-                        continue
-                    
-                    cell_avg = sum(cell_pixels) / len(cell_pixels)
-                    cell_variance = sum((p - cell_avg) ** 2 for p in cell_pixels) / len(cell_pixels)
-                    
-                    # High local variance = potential object
-                    if cell_variance > 500:
-                        # Estimate object type based on position
-                        if row >= 1:  # Lower/middle sections
-                            if col == 1:  # Center
-                                obj_class = 'person'
-                                conf = 0.68
-                            else:  # Sides
-                                obj_class = 'motorcycle' if row == 2 else 'car'
-                                conf = 0.65
-                        else:  # Upper section
-                            obj_class = 'vehicle'
-                            conf = 0.60
-                        
-                        # Create detection
-                        obj_width = int(cell_width * 0.7)
-                        obj_height = int(cell_height * 0.8)
-                        
-                        detection = {
-                            'class': obj_class,
-                            'confidence': round(conf, 2),
-                            'bbox': {
-                                'x': cell_x + (cell_width - obj_width) // 2,
-                                'y': cell_y + (cell_height - obj_height) // 2,
-                                'width': obj_width,
-                                'height': obj_height
-                            }
-                        }
-                        detections.append(detection)
-        
-        return detections[:5]  # Limit to 5 detections
+        print(f"YOLOv8 detected {len(detections)} objects", file=sys.stderr)
+        return detections
         
     except Exception as e:
-        print(f"PIL detection error: {e}", file=sys.stderr)
+        print(f"YOLOv8 ONNX error: {e}", file=sys.stderr)
+        import traceback
+        traceback.print_exc(file=sys.stderr)
         return []
-
-def detect_objects(frame_path, frame_width, frame_height):
-    """
-    Detect objects using best available method.
-    Priority: OpenCV > PIL > Empty
-    """
-    if OPENCV_AVAILABLE:
-        detections = detect_with_opencv(frame_path, frame_width, frame_height)
-        if detections:
-            print(f"Detected {len(detections)} objects using OpenCV", file=sys.stderr)
-            return detections
-    
-    # Fallback to PIL
-    detections = detect_with_pil(frame_path, frame_width, frame_height)
-    if detections:
-        print(f"Detected {len(detections)} objects using PIL analysis", file=sys.stderr)
-        return detections
-    
-    # No detections
-    print("No objects detected in frame", file=sys.stderr)
-    return []
 
 if __name__ == "__main__":
     if len(sys.argv) < 4:
@@ -223,8 +248,7 @@ if __name__ == "__main__":
         sys.exit(1)
     
     frame_path = sys.argv[1]
-    frame_width = int(sys.argv[2])
-    frame_height = int(sys.argv[3])
+    # Width and height args are kept for compatibility but not used
     
-    detections = detect_objects(frame_path, frame_width, frame_height)
+    detections = detect_with_yolov8_onnx(frame_path)
     print(json.dumps(detections))
