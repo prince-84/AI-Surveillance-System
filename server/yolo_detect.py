@@ -269,15 +269,12 @@ if __name__ == "__main__":
         print(json.dumps({"error": "No frame paths provided"}))
         sys.exit(1)
     
-    # Process single frame (backward compatible)
-    if len(frame_paths) == 1:
-        detections = detect_with_yolov8_onnx(frame_paths[0])
-        print(json.dumps(detections))
-    else:
-        # Batch processing - load model once, process all frames
-        print(f"Batch processing {len(frame_paths)} frames", file=sys.stderr)
-        results = {}
-        for frame_path in frame_paths:
-            detections = detect_with_yolov8_onnx(frame_path)
-            results[frame_path] = detections
-        print(json.dumps(results))
+    # Always return object format for consistency: {framePath: [detections]}
+    print(f"Processing {len(frame_paths)} frame(s)", file=sys.stderr)
+    results = {}
+    for frame_path in frame_paths:
+        detections = detect_with_yolov8_onnx(frame_path)
+        results[frame_path] = detections
+    
+    # Output JSON on stdout (stderr is for logging only)
+    print(json.dumps(results))

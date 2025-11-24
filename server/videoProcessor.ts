@@ -108,27 +108,52 @@ async function runYOLOBatch(framePaths: string[]): Promise<Record<string, Detect
       });
       
       childProcess.stderr.on('data', (data) => {
+        // stderr is for logging only, should not corrupt JSON on stdout
         errorOutput += data.toString();
-        // Log YOLO stderr (includes model loading messages)
-        console.log('[YOLO]', data.toString().trim());
+        const msg = data.toString().trim();
+        if (msg) {
+          console.log('[YOLO]', msg);
+        }
       });
       
       childProcess.on('close', (code) => {
         if (code !== 0) {
-          console.error('YOLO batch process error:', errorOutput);
+          console.error('[YOLO] Process exited with code:', code);
+          console.error('[YOLO] Error output:', errorOutput);
           resolve({});
         } else {
           try {
-            const results = JSON.parse(output);
-            resolve(results);
+            // Validate output is valid JSON object
+            const results = JSON.parse(output.trim());
+            
+            // Ensure results is an object (not array or primitive)
+            if (typeof results !== 'object' || Array.isArray(results) || results === null) {
+              console.error('[YOLO] Invalid batch result format (expected object):', typeof results);
+              resolve({});
+              return;
+            }
+            
+            // Validate all values are arrays
+            const validResults: Record<string, Detection[]> = {};
+            for (const [framePath, detections] of Object.entries(results)) {
+              if (Array.isArray(detections)) {
+                validResults[framePath] = detections as Detection[];
+              } else {
+                console.warn(`[YOLO] Invalid detections for ${framePath}:`, typeof detections);
+                validResults[framePath] = [];
+              }
+            }
+            
+            resolve(validResults);
           } catch (e) {
-            console.error('Failed to parse YOLO batch output:', e);
+            console.error('[YOLO] Failed to parse batch output:', e);
+            console.error('[YOLO] Raw output:', output);
             resolve({});
           }
         }
       });
     } catch (error) {
-      console.error('Error running YOLO batch:', error);
+      console.error('[YOLO] Error running batch:', error);
       resolve({});
     }
   });
