@@ -91,19 +91,14 @@ async function extractFrames(videoPath: string, outputDir: string, fps: number =
   return files.map(f => path.join(outputDir, f)).sort();
 }
 
-async function runYOLO(framePath: string): Promise<Detection[]> {
-  return new Promise(async (resolve, reject) => {
+async function runYOLOBatch(framePaths: string[]): Promise<Record<string, Detection[]>> {
+  return new Promise((resolve, reject) => {
     try {
-      // Get actual frame dimensions using sharp
-      const metadata = await sharp(framePath).metadata();
-      const frameWidth = metadata.width || 1920;
-      const frameHeight = metadata.height || 1080;
-      
       const pythonPath = process.env.PYTHON_PATH || 'python3';
       const scriptPath = path.join(__dirname, 'yolo_detect.py');
       
-      // Pass frame dimensions to YOLO script
-      const childProcess = spawn(pythonPath, [scriptPath, framePath, String(frameWidth), String(frameHeight)]);
+      // Pass all frame paths to YOLO script for batch processing
+      const childProcess = spawn(pythonPath, [scriptPath, ...framePaths]);
       
       let output = '';
       let errorOutput = '';
@@ -114,27 +109,35 @@ async function runYOLO(framePath: string): Promise<Detection[]> {
       
       childProcess.stderr.on('data', (data) => {
         errorOutput += data.toString();
+        // Log YOLO stderr (includes model loading messages)
+        console.log('[YOLO]', data.toString().trim());
       });
       
       childProcess.on('close', (code) => {
         if (code !== 0) {
-          console.error('YOLO process error:', errorOutput);
-          resolve([]);
+          console.error('YOLO batch process error:', errorOutput);
+          resolve({});
         } else {
           try {
-            const detections = JSON.parse(output);
-            resolve(detections);
+            const results = JSON.parse(output);
+            resolve(results);
           } catch (e) {
-            console.error('Failed to parse YOLO output:', e);
-            resolve([]);
+            console.error('Failed to parse YOLO batch output:', e);
+            resolve({});
           }
         }
       });
     } catch (error) {
-      console.error('Error reading frame metadata:', error);
-      resolve([]);
+      console.error('Error running YOLO batch:', error);
+      resolve({});
     }
   });
+}
+
+// Keep backward compatibility
+async function runYOLO(framePath: string): Promise<Detection[]> {
+  const results = await runYOLOBatch([framePath]);
+  return results[framePath] || [];
 }
 
 async function annotateImage(framePath: string, detections: Detection[], outputPath: string): Promise<void> {
@@ -209,16 +212,21 @@ export async function processVideo(videoId: string, videoPath: string) {
       const snapshotsDir = path.join(tempDir, 'snapshots');
       fs.mkdirSync(snapshotsDir, { recursive: true });
       
-      console.log(`Processing ${frames.length} frames...`);
+      console.log(`Processing ${frames.length} frames with batch YOLO...`);
       const allEvents: any[] = [];
       const objectStorage = new ObjectStorageService();
+      
+      // Run YOLO on all frames at once (model loads once, processes all)
+      console.log('[YOLO] Starting batch inference...');
+      const batchResults = await runYOLOBatch(frames);
+      console.log(`[YOLO] Batch inference complete for ${Object.keys(batchResults).length} frames`);
       
       for (let i = 0; i < frames.length; i++) {
         const framePath = frames[i];
         const frameNumber = i + 1;
         const timestamp = Math.floor((frameNumber / frames.length) * duration);
         
-        const detections = await runYOLO(framePath);
+        const detections = batchResults[framePath] || [];
         
         if (detections.length > 0) {
           const eventData = analyzeDetections(detections, frameNumber, timestamp);

@@ -9,10 +9,11 @@ import numpy as np
 from PIL import Image
 
 try:
-    import onnxruntime as ort
+    import onnxruntime as ort  # type: ignore
     ONNX_AVAILABLE = True
 except ImportError:
     ONNX_AVAILABLE = False
+    ort = None  # type: ignore
     print("ONNX Runtime not available", file=sys.stderr)
 
 # COCO class names (80 classes)
@@ -38,6 +39,9 @@ MODEL_PATH = MODEL_DIR / 'yolov8n.onnx'
 
 # YOLOv8n ONNX model URL (lightweight, ~6MB)
 MODEL_URL = 'https://github.com/ultralytics/assets/releases/download/v8.3.0/yolov8n.onnx'
+
+# Global session cache (singleton pattern)
+_ONNX_SESSION = None
 
 def download_model():
     """Download YOLOv8n ONNX model if not present"""
@@ -207,9 +211,12 @@ def calculate_iou(box, boxes):
 
 def detect_with_yolov8_onnx(frame_path):
     """
-    Run YOLOv8 ONNX inference on image
+    Run YOLOv8 ONNX inference on image.
+    Uses singleton pattern to load model once and reuse across calls.
     """
-    if not ONNX_AVAILABLE:
+    global _ONNX_SESSION
+    
+    if not ONNX_AVAILABLE or ort is None:
         print("ONNX Runtime not available, cannot run YOLOv8", file=sys.stderr)
         return []
     
@@ -217,18 +224,22 @@ def detect_with_yolov8_onnx(frame_path):
         # Download model if needed
         download_model()
         
-        # Load ONNX model
-        session = ort.InferenceSession(
-            str(MODEL_PATH),
-            providers=['CPUExecutionProvider']
-        )
+        # Load ONNX model once (singleton pattern)
+        if _ONNX_SESSION is None:
+            print("Loading YOLOv8 ONNX model (one-time initialization)...", file=sys.stderr)
+            import onnxruntime as ort_local
+            _ONNX_SESSION = ort_local.InferenceSession(
+                str(MODEL_PATH),
+                providers=['CPUExecutionProvider']
+            )
+            print("YOLOv8 model loaded successfully", file=sys.stderr)
         
         # Preprocess image
         input_tensor, orig_shape = preprocess_image(frame_path)
         
         # Run inference
-        input_name = session.get_inputs()[0].name
-        outputs = session.run(None, {input_name: input_tensor})
+        input_name = _ONNX_SESSION.get_inputs()[0].name
+        outputs = _ONNX_SESSION.run(None, {input_name: input_tensor})
         
         # Postprocess detections
         detections = postprocess_detections(outputs, orig_shape)
@@ -243,12 +254,30 @@ def detect_with_yolov8_onnx(frame_path):
         return []
 
 if __name__ == "__main__":
-    if len(sys.argv) < 4:
-        print(json.dumps({"error": "Missing arguments: frame_path, width, height required"}))
+    if len(sys.argv) < 2:
+        print(json.dumps({"error": "Missing arguments: frame paths required"}))
         sys.exit(1)
     
-    frame_path = sys.argv[1]
-    # Width and height args are kept for compatibility but not used
+    # Support both single frame and batch processing
+    # Single frame: python yolo_detect.py frame.jpg 1920 1080
+    # Batch: python yolo_detect.py frame1.jpg frame2.jpg frame3.jpg ...
     
-    detections = detect_with_yolov8_onnx(frame_path)
-    print(json.dumps(detections))
+    # Skip width/height args if present (backward compatibility)
+    frame_paths = [arg for arg in sys.argv[1:] if not arg.isdigit()]
+    
+    if len(frame_paths) == 0:
+        print(json.dumps({"error": "No frame paths provided"}))
+        sys.exit(1)
+    
+    # Process single frame (backward compatible)
+    if len(frame_paths) == 1:
+        detections = detect_with_yolov8_onnx(frame_paths[0])
+        print(json.dumps(detections))
+    else:
+        # Batch processing - load model once, process all frames
+        print(f"Batch processing {len(frame_paths)} frames", file=sys.stderr)
+        results = {}
+        for frame_path in frame_paths:
+            detections = detect_with_yolov8_onnx(frame_path)
+            results[frame_path] = detections
+        print(json.dumps(results))

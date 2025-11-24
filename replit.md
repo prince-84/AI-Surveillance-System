@@ -119,13 +119,15 @@ Preferred communication style: Simple, everyday language.
 12. On any error: status set to 'failed' with errorMessage, cleanup still occurs
 
 **Object Detection** (`server/yolo_detect.py`):
-- Hybrid computer vision approach using OpenCV contour detection and PIL image analysis
-- Analyzes actual image content instead of generating random detections
-- OpenCV method: Uses edge detection, contour finding, and classification based on aspect ratio and position
-- PIL fallback: Analyzes brightness variance and image grid for object presence
-- Object classes detected: person, car, motorcycle, bag, bicycle, truck, unknown
-- Confidence scoring based on detection method and object characteristics
-- Creates annotated snapshots with detection overlays showing actual bounding boxes
+- **Real YOLOv8n ONNX model** for accurate object detection (no mock/random data)
+- Uses ONNX Runtime for CPU inference (free, no API keys required)
+- Automatically downloads YOLOv8n model (~6MB) from Ultralytics GitHub releases
+- Singleton pattern: Model loads once per process and reuses for all frames
+- Complete pipeline: Image preprocessing → ONNX inference → NMS post-processing
+- Detects 80 COCO classes: person, bicycle, car, motorcycle, truck, bus, etc.
+- Confidence filtering (default: 0.5) and IoU-based Non-Maximum Suppression (0.4)
+- Accurate bounding boxes scaled to original image dimensions
+- Creates annotated snapshots with detection overlays
 - Snapshots uploaded to object storage and linked to events
 
 **Event Analysis Logic**:
