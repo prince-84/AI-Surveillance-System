@@ -6,7 +6,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/AppSidebar";
 import NotFound from "@/pages/not-found";
-import UploadPage from "@/pages/UploadPage";
+import CamerasPage from "@/pages/CamerasPage";
 import VideosPage from "@/pages/VideosPage";
 import EventsPage from "@/pages/EventsPage";
 import ReportsPage from "@/pages/ReportsPage";
@@ -15,7 +15,7 @@ import ReportDetailPage from "@/pages/ReportDetailPage";
 function Router() {
   return (
     <Switch>
-      <Route path="/" component={UploadPage} />
+      <Route path="/" component={CamerasPage} />
       <Route path="/videos" component={VideosPage} />
       <Route path="/events" component={EventsPage} />
       <Route path="/reports" component={ReportsPage} />

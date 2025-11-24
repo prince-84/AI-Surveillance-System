@@ -1,4 +1,4 @@
-import { Video, Clock, FileText, Upload } from "lucide-react";
+import { Video, Clock, FileText, Camera } from "lucide-react";
 import { Link, useLocation } from "wouter";
 import {
   Sidebar,
@@ -13,12 +13,12 @@ import {
 
 const menuItems = [
   {
-    title: "Upload Video",
+    title: "Cameras",
     url: "/",
-    icon: Upload,
+    icon: Camera,
   },
   {
-    title: "Videos",
+    title: "Recordings",
     url: "/videos",
     icon: Video,
   },
