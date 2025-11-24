@@ -119,16 +119,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ error: "Maximum recording duration is 2 hours" });
       }
 
-      // Convert datetime to FFmpeg format (YYYYMMDDTHHMMSSZ) - treat input as local time
+      // Convert datetime-local string to FFmpeg format (YYYYMMDDTHHMMSSZ)
+      // Preserve the exact date/time entered by user without timezone conversion
       const formatDateTime = (dateStr: string) => {
-        // Parse as local time by appending timezone offset
-        const date = new Date(dateStr);
-        const year = date.getFullYear();
-        const month = String(date.getMonth() + 1).padStart(2, '0');
-        const day = String(date.getDate()).padStart(2, '0');
-        const hours = String(date.getHours()).padStart(2, '0');
-        const minutes = String(date.getMinutes()).padStart(2, '0');
-        const seconds = String(date.getSeconds()).padStart(2, '0');
+        // datetime-local format is "YYYY-MM-DDTHH:mm" or "YYYY-MM-DDTHH:mm:ss"
+        // Parse directly without timezone conversion
+        const parts = dateStr.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/);
+        if (!parts) {
+          throw new Error(`Invalid datetime format: ${dateStr}`);
+        }
+        const [, year, month, day, hours, minutes, seconds = '00'] = parts;
         return `${year}${month}${day}T${hours}${minutes}${seconds}Z`;
       };
 
