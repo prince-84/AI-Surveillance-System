@@ -2,14 +2,16 @@
 
 ## Overview
 
-This is an AI-powered video surveillance analysis system that allows users to upload recorded surveillance videos OR download footage directly from RTSP cameras with date/time range selection. The system automatically detects objects and events using computer vision, and generates comprehensive incident reports using AI. It processes videos to identify people, vehicles, and suspicious activities, then creates detailed security reports with recommendations.
+This is an AI-powered automated video surveillance analysis system that continuously records from RTSP cameras (Hikvision compatible) at configurable intervals, downloads segments to date-organized storage, analyzes with YOLO object detection and Gemini AI, and provides comprehensive incident reports. The system manages multiple cameras via database configuration, eliminates manual upload entirely in favor of automatic periodic recording, and enables filtering by date-time ranges.
 
 **Key Features:**
-- File upload support for MP4 videos (up to 500MB)
-- RTSP camera stream download with date/time range selection (up to 2 hours)
-- Automatic object detection using YOLO
-- Event timeline with detected activities
-- AI-generated incident reports using Google Gemini
+- Automatic RTSP camera recording at configurable intervals (60-7200 seconds)
+- Multi-camera support with database-driven configuration
+- Date-organized video storage (videos/YYYY-MM-DD/)
+- Automatic object detection using YOLO (mock implementation)
+- Event timeline with detected activities and date range filtering
+- AI-generated incident reports using Google Gemini with date range filtering
+- Background scheduler for continuous surveillance recording
 
 ## User Preferences
 
@@ -29,11 +31,10 @@ Preferred communication style: Simple, everyday language.
 - Tailwind CSS with custom spacing primitives and HSL-based color system
 
 **Routing**: Client-side routing implemented with Wouter, supporting routes for:
-- Video upload (`/`)
-- Video library (`/videos`)
-- Event timeline (`/events`)
-- Reports listing (`/reports`)
-- Individual report details (`/reports/:videoId`)
+- Camera configuration (`/cameras`) - CRUD operations for RTSP cameras
+- Video library (`/videos`) - Read-only view of automatic recordings
+- Event timeline (`/events`) - Event listing with date range filtering
+- Reports listing (`/reports`) - Incident reports with date range filtering
 
 **State Management**: TanStack Query (React Query) for server state management with aggressive caching strategies (staleTime: Infinity) to minimize API calls.
 
@@ -53,20 +54,28 @@ Preferred communication style: Simple, everyday language.
 - Separate entry points (`index-dev.ts` vs `index-prod.ts`) for environment-specific setup
 
 **API Design**: RESTful endpoints with the following structure:
-- `GET /api/videos` - Retrieve all videos
-- `GET /api/videos/:id` - Retrieve single video details
-- `POST /api/videos/upload` - Upload new video (multipart/form-data, 500MB limit)
-- `POST /api/videos/rtsp` - Download RTSP stream with date/time range (JSON body with rtspUrl, startDateTime, endDateTime)
-- `GET /api/events` - Retrieve all events
-- `GET /api/events?videoId=:id` - Retrieve events for specific video
-- `GET /api/reports` - Retrieve all reports
-- `GET /api/reports/video/:videoId` - Retrieve report for specific video
-- `POST /api/reports/generate/:videoId` - Generate AI report for video
+- **Camera Configuration:**
+  - `GET /api/cameras` - List all cameras
+  - `GET /api/cameras/:id` - Get single camera
+  - `POST /api/cameras` - Create camera (Zod validated: name, rtspUrl, recordingInterval, isActive)
+  - `PATCH /api/cameras/:id` - Update camera (Zod validated with Number.isFinite checks)
+  - `DELETE /api/cameras/:id` - Delete camera
+- **Videos:**
+  - `GET /api/videos` - Retrieve all automatically recorded videos
+  - `GET /api/videos/:id` - Retrieve single video details
+- **Events:**
+  - `GET /api/events` - Retrieve all events (supports ?videoId, ?startDate, ?endDate query params)
+- **Reports:**
+  - `GET /api/reports` - Retrieve all reports (supports ?startDate, ?endDate query params)
+  - `GET /api/reports/video/:videoId` - Retrieve report for specific video
+- **File Serving:**
+  - `GET /api/files/*` - Serve files from object storage (snapshots, videos)
 
 **Request Processing**:
-- Multer middleware for handling multipart file uploads (in-memory storage)
-- JSON body parsing with raw body preservation for webhook verification
-- Request/response logging with duration tracking for API endpoints
+- Zod schema validation for all camera configuration endpoints
+- JSON body parsing for API requests
+- Request/response logging with duration tracking
+- Backend validation prevents malformed data from reaching scheduler/database
 
 ### Data Storage
 
@@ -75,8 +84,9 @@ Preferred communication style: Simple, everyday language.
 **ORM**: Drizzle ORM with type-safe schema definitions and migrations stored in `./migrations` directory.
 
 **Schema Structure**:
-- **Videos Table**: Stores video metadata (filename, file path, size, duration, processing status, timestamps)
-- **Events Table**: Records detected events with foreign key to videos (type, timestamp, confidence, frame data, detections as JSONB)
+- **Camera Config Table**: Stores RTSP camera configuration (name, rtspUrl, recordingInterval, isActive, timestamps)
+- **Videos Table**: Stores video metadata (cameraId FK, filename, file path, size, duration, recordedAt, processing status, errorMessage, timestamps)
+- **Events Table**: Records detected events with foreign key to videos (type, timestamp, confidence, frame data, detections as JSONB, thumbnailPath)
 - **Reports Table**: AI-generated incident reports with foreign key to videos (summary, event count, key findings as JSONB array, recommendations)
 
 **Enums**:
@@ -85,35 +95,50 @@ Preferred communication style: Simple, everyday language.
 
 **Data Access Layer**: Repository pattern implemented via `IStorage` interface with `DatabaseStorage` implementation for all CRUD operations.
 
-### Video Processing Pipeline
+### Automated Recording & Processing Pipeline
 
-**Processing Flow (File Upload)**:
-1. Video upload via multipart form data
-2. File stored to object storage (Google Cloud Storage via Replit sidecar)
-3. Video status updated to "processing"
-4. FFmpeg extracts frames at 1 FPS intervals
-5. Python YOLO detection script (`yolo_detect.py`) analyzes each frame
-6. Detection results aggregated into events based on thresholds (e.g., multiple people detected)
-7. Events stored in database with frame references
-8. Video status updated to "completed" or "failed"
+**Background Scheduler** (`server/scheduler.ts`):
+- Manages automatic recording for all active cameras
+- Creates video records in database before download begins
+- Coordinates download → processing → cleanup flow
+- Handles errors and sets appropriate status (failed/completed)
+- Cleans up temporary files in finally block after processing
 
-**Processing Flow (RTSP Stream)**:
-1. User provides RTSP URL with start and end date/time
-2. Server validates inputs (start < end, max 2 hours duration)
-3. FFmpeg downloads stream segment using RTSP protocol with TCP transport
-4. Downloaded MP4 file stored to object storage
-5. Follows same processing pipeline as file upload (frames → YOLO → events → report)
+**Automatic Recording Flow**:
+1. Scheduler creates video record with status='uploading', sets recordedAt timestamp
+2. RTSP downloader downloads stream segment for configured interval duration
+3. Downloaded video uploaded to object storage in date-organized path (videos/YYYY-MM-DD/)
+4. Database updated with filename, filePath, fileSize metadata
+5. Temp file returned to scheduler for processing (not deleted yet)
+6. Scheduler sets status='processing'
+7. Video processor extracts frames (0.33 FPS), runs YOLO detection
+8. Events created with annotated snapshots uploaded to storage
+9. Gemini AI generates comprehensive incident report from events
+10. Video status set to 'completed' with processedAt timestamp
+11. Scheduler cleans up temp directory in finally block
+12. On any error: status set to 'failed' with errorMessage, cleanup still occurs
 
-**Object Detection**: Currently using mock YOLO implementation for demonstration. Production deployment would integrate:
-- Real YOLO model (Ultralytics YOLO or TensorFlow)
+**Object Detection** (`server/videoProcessor.ts`):
+- Currently using mock YOLO implementation for demonstration
+- Production would integrate real YOLO model (Ultralytics or TensorFlow)
 - Object classes: person, car, bag, bicycle, motorcycle, truck
 - Confidence scoring and bounding box coordinates
+- Creates annotated snapshots with detection overlays
+- Snapshots uploaded to object storage and linked to events
 
 **Event Analysis Logic**:
 - Aggregates detections into meaningful security events
 - Applies business rules (e.g., ≥3 people = multiple_people event)
 - Calculates average confidence scores
 - Generates human-readable descriptions with timestamps
+- Stores event data in database with JSONB detections and thumbnail paths
+
+**Camera Configuration**:
+- Database-driven camera management with CRUD operations
+- Each camera has: name, RTSP URL, recording interval (60-7200s), active status
+- Backend validation ensures valid RTSP URLs and finite recording intervals
+- Scheduler automatically starts/stops recording based on isActive flag
+- Multiple cameras supported with independent scheduling
 
 ### External Dependencies
 
