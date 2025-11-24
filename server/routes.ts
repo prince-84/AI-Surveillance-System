@@ -2,6 +2,8 @@ import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { ObjectStorageService } from "./objectStorage";
+import { insertCameraConfigSchema } from "@shared/schema";
+import { z } from "zod";
 
 export async function registerRoutes(app: Express): Promise<Server> {
   const objectStorage = new ObjectStorageService();
@@ -124,23 +126,45 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.post("/api/cameras", async (req, res) => {
     try {
-      const camera = await storage.createCamera(req.body);
+      // Use insertCameraConfigSchema with additional refinements for safety
+      const validatedData = insertCameraConfigSchema
+        .extend({
+          recordingInterval: z.number().int().min(60).max(7200).refine(Number.isFinite, "Recording interval must be a valid number"),
+        })
+        .parse(req.body);
+      
+      const camera = await storage.createCamera(validatedData);
       res.json(camera);
     } catch (error) {
       console.error("Error creating camera:", error);
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: "Invalid camera data", details: error.errors });
+      }
       res.status(500).json({ error: "Failed to create camera" });
     }
   });
 
   app.patch("/api/cameras/:id", async (req, res) => {
     try {
-      const camera = await storage.updateCamera(req.params.id, req.body);
+      // Create update schema that validates each field when provided
+      const updateSchema = z.object({
+        name: z.string().min(1).optional(),
+        rtspUrl: z.string().url().startsWith("rtsp://").optional(),
+        recordingInterval: z.number().int().min(60).max(7200).refine(Number.isFinite, "Recording interval must be a valid number").optional(),
+        isActive: z.number().int().min(0).max(1).optional(),
+      });
+      
+      const validatedData = updateSchema.parse(req.body);
+      const camera = await storage.updateCamera(req.params.id, validatedData);
       if (!camera) {
         return res.status(404).json({ error: "Camera not found" });
       }
       res.json(camera);
     } catch (error) {
       console.error("Error updating camera:", error);
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: "Invalid camera data", details: error.errors });
+      }
       res.status(500).json({ error: "Failed to update camera" });
     }
   });

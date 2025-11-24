@@ -116,9 +116,7 @@ export async function downloadRTSPSegment(
     
     console.log(`[RTSP] Video uploaded to storage: ${filePath}`);
     
-    // Clean up temp files
-    fs.rmSync(tempDir, { recursive: true, force: true });
-    
+    // Return temp path for processing - caller is responsible for cleanup
     return tempVideoPath;
   } catch (error) {
     // Clean up on error

@@ -3,6 +3,8 @@ import { cameraConfig, videos } from '@shared/schema';
 import { eq } from 'drizzle-orm';
 import { downloadRTSPSegment } from './rtspDownloader';
 import { processVideo } from './videoProcessor';
+import fs from 'fs';
+import path from 'path';
 
 class RecordingScheduler {
   private intervals: Map<string, NodeJS.Timeout> = new Map();
@@ -53,8 +55,9 @@ class RecordingScheduler {
           thumbnailPath: null,
         }).returning();
 
+        let tempVideoPath: string | null = null;
         try {
-          const videoPath = await downloadRTSPSegment(
+          tempVideoPath = await downloadRTSPSegment(
             camera.rtspUrl,
             startTime.toISOString(),
             endTime.toISOString(),
@@ -65,7 +68,7 @@ class RecordingScheduler {
             .set({ status: 'processing' })
             .where(eq(videos.id, video.id));
 
-          await processVideo(video.id, videoPath);
+          await processVideo(video.id, tempVideoPath);
 
           console.log(`[Scheduler] Successfully processed video ${video.id} from camera "${camera.name}"`);
         } catch (error) {
@@ -77,6 +80,15 @@ class RecordingScheduler {
               errorMessage: error instanceof Error ? error.message : 'Unknown error'
             })
             .where(eq(videos.id, video.id));
+        } finally {
+          // Clean up temp file and directory
+          if (tempVideoPath) {
+            const tempDir = path.dirname(tempVideoPath);
+            if (fs.existsSync(tempDir)) {
+              fs.rmSync(tempDir, { recursive: true, force: true });
+              console.log(`[Scheduler] Cleaned up temp directory: ${tempDir}`);
+            }
+          }
         }
       } catch (error) {
         console.error(`[Scheduler] Error recording segment for camera "${camera.name}":`, error);

@@ -34,11 +34,7 @@ export default function CamerasPage() {
 
   const createMutation = useMutation({
     mutationFn: async (data: FormValues) => {
-      return await apiRequest("/api/cameras", {
-        method: "POST",
-        body: JSON.stringify(data),
-        headers: { "Content-Type": "application/json" },
-      });
+      return await apiRequest("POST", "/api/cameras", data);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/cameras"] });
@@ -52,11 +48,7 @@ export default function CamerasPage() {
 
   const updateMutation = useMutation({
     mutationFn: async ({ id, data }: { id: string; data: Partial<FormValues> }) => {
-      return await apiRequest(`/api/cameras/${id}`, {
-        method: "PATCH",
-        body: JSON.stringify(data),
-        headers: { "Content-Type": "application/json" },
-      });
+      return await apiRequest("PATCH", `/api/cameras/${id}`, data);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/cameras"] });
@@ -71,9 +63,7 @@ export default function CamerasPage() {
 
   const deleteMutation = useMutation({
     mutationFn: async (id: string) => {
-      return await apiRequest(`/api/cameras/${id}`, {
-        method: "DELETE",
-      });
+      return await apiRequest("DELETE", `/api/cameras/${id}`);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/cameras"] });
@@ -202,7 +192,11 @@ export default function CamerasPage() {
                           type="number"
                           min={60}
                           max={7200}
-                          onChange={(e) => field.onChange(parseInt(e.target.value))}
+                          value={field.value}
+                          onChange={(e) => {
+                            const value = e.target.value === '' ? 600 : parseInt(e.target.value);
+                            field.onChange(isNaN(value) ? 600 : value);
+                          }}
                           data-testid="input-recording-interval"
                         />
                       </FormControl>
