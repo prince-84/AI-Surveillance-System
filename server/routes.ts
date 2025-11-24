@@ -4,6 +4,7 @@ import multer from "multer";
 import { storage } from "./storage";
 import { ObjectStorageService } from "./objectStorage";
 import { processVideo } from "./videoProcessor";
+import { spawn } from "child_process";
 import * as path from "path";
 import * as fs from "fs";
 import * as os from "os";
@@ -89,6 +90,123 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error("Error uploading video:", error);
       res.status(500).json({ error: "Failed to upload video" });
+    }
+  });
+
+  // Process RTSP stream
+  app.post("/api/videos/rtsp", async (req, res) => {
+    try {
+      const { rtspUrl, startDateTime, endDateTime } = req.body;
+
+      if (!rtspUrl || !startDateTime || !endDateTime) {
+        return res.status(400).json({ error: "Missing required fields: rtspUrl, startDateTime, endDateTime" });
+      }
+
+      // Parse start and end times
+      const startDate = new Date(startDateTime);
+      const endDate = new Date(endDateTime);
+
+      // Validate times
+      if (startDate >= endDate) {
+        return res.status(400).json({ error: "Start time must be before end time" });
+      }
+
+      // Calculate duration in seconds
+      const durationSeconds = Math.floor((endDate.getTime() - startDate.getTime()) / 1000);
+      
+      // Limit to 2 hours maximum
+      if (durationSeconds > 7200) {
+        return res.status(400).json({ error: "Maximum recording duration is 2 hours" });
+      }
+
+      // Convert datetime to FFmpeg format (YYYYMMDDTHHMMSSZ) - treat input as local time
+      const formatDateTime = (dateStr: string) => {
+        // Parse as local time by appending timezone offset
+        const date = new Date(dateStr);
+        const year = date.getFullYear();
+        const month = String(date.getMonth() + 1).padStart(2, '0');
+        const day = String(date.getDate()).padStart(2, '0');
+        const hours = String(date.getHours()).padStart(2, '0');
+        const minutes = String(date.getMinutes()).padStart(2, '0');
+        const seconds = String(date.getSeconds()).padStart(2, '0');
+        return `${year}${month}${day}T${hours}${minutes}${seconds}Z`;
+      };
+
+      const startTime = formatDateTime(startDateTime);
+      const endTime = formatDateTime(endDateTime);
+
+      // Construct RTSP URL with time parameters - check if URL already has query string
+      const separator = rtspUrl.includes('?') ? '&' : '?';
+      const fullRtspUrl = `${rtspUrl}${separator}starttime=${startTime}&endtime=${endTime}`;
+
+      const filename = `rtsp-${Date.now()}.mp4`;
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rtsp-download-'));
+      const tempVideoPath = path.join(tempDir, filename);
+
+      console.log(`Downloading RTSP stream: ${fullRtspUrl} (duration: ${durationSeconds}s)`);
+
+      // Download RTSP stream using FFmpeg
+      await new Promise<void>((resolve, reject) => {
+        const ffmpeg = spawn('ffmpeg', [
+          '-rtsp_transport', 'tcp',
+          '-i', fullRtspUrl,
+          '-c', 'copy',
+          '-t', String(durationSeconds), // Use actual duration
+          tempVideoPath
+        ]);
+
+        let errorOutput = '';
+
+        ffmpeg.stderr.on('data', (data) => {
+          errorOutput += data.toString();
+        });
+
+        ffmpeg.on('close', (code) => {
+          if (code !== 0) {
+            console.error('FFmpeg error:', errorOutput);
+            reject(new Error(`FFmpeg failed with code ${code}`));
+          } else {
+            console.log('FFmpeg download completed successfully');
+            resolve();
+          }
+        });
+
+        ffmpeg.on('error', (err) => {
+          console.error('FFmpeg spawn error:', err);
+          reject(err);
+        });
+      });
+
+      // Read the downloaded file
+      const fileBuffer = fs.readFileSync(tempVideoPath);
+      const fileSize = fs.statSync(tempVideoPath).size;
+
+      const filePath = `videos/${filename}`;
+      
+      // Upload to object storage
+      await objectStorage.uploadFile(filePath, fileBuffer, 'video/mp4');
+      
+      // Create video record
+      const video = await storage.createVideo({
+        filename,
+        originalName: `RTSP Recording ${new Date(startDateTime).toLocaleString()}`,
+        filePath,
+        fileSize,
+        status: 'uploading',
+        duration: null,
+        thumbnailPath: null,
+        errorMessage: null,
+      });
+
+      // Start processing asynchronously
+      processVideo(video.id, tempVideoPath).finally(() => {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      });
+
+      res.json({ success: true, videoId: video.id });
+    } catch (error) {
+      console.error("Error processing RTSP stream:", error);
+      res.status(500).json({ error: "Failed to process RTSP stream" });
     }
   });
 

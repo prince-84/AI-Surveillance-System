@@ -1,7 +1,10 @@
 import { useState } from "react";
-import { Upload, CheckCircle2 } from "lucide-react";
+import { Upload, CheckCircle2, Video, Calendar } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/hooks/use-toast";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
@@ -13,6 +16,10 @@ export default function UploadPage() {
   const queryClient = useQueryClient();
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [isDragging, setIsDragging] = useState(false);
+  
+  const [rtspUrl, setRtspUrl] = useState("");
+  const [startDateTime, setStartDateTime] = useState("");
+  const [endDateTime, setEndDateTime] = useState("");
 
   const uploadMutation = useMutation({
     mutationFn: async (file: File) => {
@@ -43,6 +50,37 @@ export default function UploadPage() {
       toast({
         title: "Upload failed",
         description: "There was an error uploading your video. Please try again.",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const rtspMutation = useMutation({
+    mutationFn: async (data: { rtspUrl: string; startDateTime: string; endDateTime: string }) => {
+      const response = await apiRequest("/api/videos/rtsp", {
+        method: "POST",
+        body: JSON.stringify(data),
+        headers: {
+          "Content-Type": "application/json",
+        },
+      });
+      return response;
+    },
+    onSuccess: () => {
+      toast({
+        title: "Processing started",
+        description: "RTSP stream is being downloaded and processed. Check the Videos page for status.",
+      });
+      queryClient.invalidateQueries({ queryKey: ["/api/videos"] });
+      setRtspUrl("");
+      setStartDateTime("");
+      setEndDateTime("");
+      setLocation("/videos");
+    },
+    onError: () => {
+      toast({
+        title: "Processing failed",
+        description: "There was an error processing the RTSP stream. Please check your URL and try again.",
         variant: "destructive",
       });
     },
@@ -79,6 +117,18 @@ export default function UploadPage() {
     }
   };
 
+  const handleRtspSubmit = () => {
+    if (rtspUrl && startDateTime && endDateTime) {
+      rtspMutation.mutate({ rtspUrl, startDateTime, endDateTime });
+    } else {
+      toast({
+        title: "Missing information",
+        description: "Please fill in all fields: RTSP URL, start date/time, and end date/time.",
+        variant: "destructive",
+      });
+    }
+  };
+
   return (
     <div className="p-8 max-w-4xl mx-auto">
       <div className="mb-8">
@@ -90,12 +140,25 @@ export default function UploadPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Video Upload</CardTitle>
+          <CardTitle>Video Source</CardTitle>
           <CardDescription>
-            Supported formats: MP4, RTSP recordings. Maximum file size: 500MB
+            Upload a file or connect to an RTSP camera stream with date/time range
           </CardDescription>
         </CardHeader>
         <CardContent>
+          <Tabs defaultValue="file" className="w-full">
+            <TabsList className="grid w-full grid-cols-2 mb-6">
+              <TabsTrigger value="file" data-testid="tab-file-upload">
+                <Upload className="w-4 h-4 mr-2" />
+                File Upload
+              </TabsTrigger>
+              <TabsTrigger value="rtsp" data-testid="tab-rtsp-stream">
+                <Video className="w-4 h-4 mr-2" />
+                RTSP Stream
+              </TabsTrigger>
+            </TabsList>
+
+            <TabsContent value="file" className="mt-0">
           <div
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
@@ -158,6 +221,72 @@ export default function UploadPage() {
               </Button>
             </div>
           )}
+            </TabsContent>
+
+            <TabsContent value="rtsp" className="mt-0">
+              <div className="space-y-6">
+                <div className="space-y-2">
+                  <Label htmlFor="rtsp-url">RTSP URL</Label>
+                  <Input
+                    id="rtsp-url"
+                    type="text"
+                    placeholder="rtsp://admin:password@camera-ip:554/Streaming/tracks/..."
+                    value={rtspUrl}
+                    onChange={(e) => setRtspUrl(e.target.value)}
+                    data-testid="input-rtsp-url"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Example: rtsp://admin:HIK@2025@58.65.197.109:554/Streaming/tracks/2401
+                  </p>
+                </div>
+
+                <div className="grid gap-6 md:grid-cols-2">
+                  <div className="space-y-2">
+                    <Label htmlFor="start-datetime">
+                      <Calendar className="w-4 h-4 inline mr-2" />
+                      Start Date & Time
+                    </Label>
+                    <Input
+                      id="start-datetime"
+                      type="datetime-local"
+                      value={startDateTime}
+                      onChange={(e) => setStartDateTime(e.target.value)}
+                      data-testid="input-start-datetime"
+                    />
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="end-datetime">
+                      <Calendar className="w-4 h-4 inline mr-2" />
+                      End Date & Time
+                    </Label>
+                    <Input
+                      id="end-datetime"
+                      type="datetime-local"
+                      value={endDateTime}
+                      onChange={(e) => setEndDateTime(e.target.value)}
+                      data-testid="input-end-datetime"
+                    />
+                  </div>
+                </div>
+
+                <Button
+                  onClick={handleRtspSubmit}
+                  disabled={rtspMutation.isPending || !rtspUrl || !startDateTime || !endDateTime}
+                  className="w-full"
+                  data-testid="button-process-rtsp"
+                >
+                  {rtspMutation.isPending ? "Processing..." : "Download & Analyze Stream"}
+                </Button>
+
+                <div className="p-4 bg-muted rounded-lg">
+                  <p className="text-sm text-muted-foreground">
+                    <strong>How it works:</strong> Enter your RTSP camera URL and select the date/time range you want to analyze. The system will download that specific video segment and process it using AI to detect events and generate an incident report.
+                  </p>
+                </div>
+              </div>
+            </TabsContent>
+          </Tabs>
         </CardContent>
       </Card>
 
