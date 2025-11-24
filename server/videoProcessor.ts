@@ -92,37 +92,48 @@ async function extractFrames(videoPath: string, outputDir: string, fps: number =
 }
 
 async function runYOLO(framePath: string): Promise<Detection[]> {
-  return new Promise((resolve, reject) => {
-    const pythonPath = process.env.PYTHON_PATH || 'python3';
-    const scriptPath = path.join(__dirname, 'yolo_detect.py');
-    
-    const childProcess = spawn(pythonPath, [scriptPath, framePath]);
-    
-    let output = '';
-    let errorOutput = '';
-    
-    childProcess.stdout.on('data', (data) => {
-      output += data.toString();
-    });
-    
-    childProcess.stderr.on('data', (data) => {
-      errorOutput += data.toString();
-    });
-    
-    childProcess.on('close', (code) => {
-      if (code !== 0) {
-        console.error('YOLO process error:', errorOutput);
-        resolve([]);
-      } else {
-        try {
-          const detections = JSON.parse(output);
-          resolve(detections);
-        } catch (e) {
-          console.error('Failed to parse YOLO output:', e);
+  return new Promise(async (resolve, reject) => {
+    try {
+      // Get actual frame dimensions using sharp
+      const metadata = await sharp(framePath).metadata();
+      const frameWidth = metadata.width || 1920;
+      const frameHeight = metadata.height || 1080;
+      
+      const pythonPath = process.env.PYTHON_PATH || 'python3';
+      const scriptPath = path.join(__dirname, 'yolo_detect.py');
+      
+      // Pass frame dimensions to YOLO script
+      const childProcess = spawn(pythonPath, [scriptPath, framePath, String(frameWidth), String(frameHeight)]);
+      
+      let output = '';
+      let errorOutput = '';
+      
+      childProcess.stdout.on('data', (data) => {
+        output += data.toString();
+      });
+      
+      childProcess.stderr.on('data', (data) => {
+        errorOutput += data.toString();
+      });
+      
+      childProcess.on('close', (code) => {
+        if (code !== 0) {
+          console.error('YOLO process error:', errorOutput);
           resolve([]);
+        } else {
+          try {
+            const detections = JSON.parse(output);
+            resolve(detections);
+          } catch (e) {
+            console.error('Failed to parse YOLO output:', e);
+            resolve([]);
+          }
         }
-      }
-    });
+      });
+    } catch (error) {
+      console.error('Error reading frame metadata:', error);
+      resolve([]);
+    }
   });
 }
 

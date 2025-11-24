@@ -158,10 +158,25 @@ export default function EventsPage() {
                     <p className="font-medium">{event.confidence}%</p>
                   </div>
                   <div>
-                    <p className="text-xs text-muted-foreground">Detections</p>
+                    <p className="text-xs text-muted-foreground">Detected</p>
                     <p className="font-medium">
-                      {Array.isArray(event.detections) ? event.detections.length : 
-                       typeof event.detections === 'object' && event.detections !== null ? Object.keys(event.detections).length : 0} objects
+                      {(() => {
+                        const detections = Array.isArray(event.detections) ? event.detections : [];
+                        const people = detections.filter((d: any) => d.class === 'person');
+                        const vehicles = detections.filter((d: any) => 
+                          d.class === 'car' || d.class === 'truck' || d.class === 'motorcycle' || d.class === 'bicycle'
+                        );
+                        const objects = detections.filter((d: any) => 
+                          d.class === 'bag' || d.class === 'backpack' || d.class === 'suitcase'
+                        );
+                        
+                        const parts = [];
+                        if (people.length > 0) parts.push(`${people.length} ${people.length === 1 ? 'person' : 'people'}`);
+                        if (vehicles.length > 0) parts.push(`${vehicles.length} ${vehicles.length === 1 ? 'vehicle' : 'vehicles'}`);
+                        if (objects.length > 0) parts.push(`${objects.length} ${objects.length === 1 ? 'object' : 'objects'}`);
+                        
+                        return parts.length > 0 ? parts.join(', ') : `${detections.length} objects`;
+                      })()}
                     </p>
                   </div>
                 </div>
