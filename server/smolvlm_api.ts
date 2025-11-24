@@ -1,7 +1,7 @@
 import fs from 'fs';
 
-// SmolVLM Inference API via Hugging Face
-const HF_API_URL = "https://api-inference.huggingface.co/models/HuggingFaceTB/SmolVLM-Instruct";
+// SmolVLM Inference API via Hugging Face (NEW router endpoint)
+const HF_API_URL = "https://router.huggingface.co/models/HuggingFaceTB/SmolVLM-256M-Instruct";
 const HF_API_KEY = process.env.HUGGINGFACE_API_KEY;
 
 export interface SmolVLMDetection {
@@ -56,7 +56,12 @@ Provide a concise security-focused description.`;
       console.error(`[SmolVLM] API error (${response.status}):`, errorText);
       
       if (response.status === 503) {
-        throw new Error('Model is loading, please retry in a few seconds');
+        console.warn('[SmolVLM] Model is loading, will retry after delay');
+        throw new Error('MODEL_LOADING');
+      }
+      if (response.status === 429) {
+        console.warn('[SmolVLM] Rate limit exceeded, need to slow down');
+        throw new Error('RATE_LIMIT_EXCEEDED');
       }
       throw new Error(`Hugging Face API error: ${response.status} - ${errorText}`);
     }
@@ -98,32 +103,71 @@ export async function analyzeBatchWithSmolVLM(
   prompt?: string
 ): Promise<Record<string, SmolVLMDetection>> {
   const results: Record<string, SmolVLMDetection> = {};
+  let consecutiveErrors = 0;
+  let baseDelay = 1000; // 1 second base delay
   
   console.log(`[SmolVLM] Starting batch analysis of ${imagePaths.length} images...`);
   
   for (let i = 0; i < imagePaths.length; i++) {
     const imagePath = imagePaths[i];
-    try {
-      console.log(`[SmolVLM] Analyzing image ${i + 1}/${imagePaths.length}: ${imagePath}`);
-      const result = await analyzeImageWithSmolVLM(imagePath, prompt);
-      results[imagePath] = result;
-      
-      // Rate limiting: wait 1 second between requests to avoid hitting HF API limits
-      if (i < imagePaths.length - 1) {
-        await new Promise(resolve => setTimeout(resolve, 1000));
+    let retries = 0;
+    const maxRetries = 3;
+    
+    while (retries < maxRetries) {
+      try {
+        console.log(`[SmolVLM] Analyzing image ${i + 1}/${imagePaths.length}: ${imagePath}`);
+        const result = await analyzeImageWithSmolVLM(imagePath, prompt);
+        results[imagePath] = result;
+        consecutiveErrors = 0; // Reset error counter on success
+        
+        // Rate limiting: exponential backoff based on consecutive errors
+        if (i < imagePaths.length - 1) {
+          const delay = baseDelay * Math.pow(2, consecutiveErrors);
+          await new Promise(resolve => setTimeout(resolve, delay));
+        }
+        break; // Success, move to next image
+        
+      } catch (error: any) {
+        console.error(`[SmolVLM] Attempt ${retries + 1}/${maxRetries} failed for ${imagePath}:`, error.message);
+        
+        if (error.message === 'MODEL_LOADING') {
+          // Model still loading, wait longer before retry
+          console.log('[SmolVLM] Waiting 20 seconds for model to finish loading...');
+          await new Promise(resolve => setTimeout(resolve, 20000));
+          retries++;
+          consecutiveErrors++;
+        } else if (error.message === 'RATE_LIMIT_EXCEEDED') {
+          // Rate limit hit, slow down dramatically
+          console.log('[SmolVLM] Rate limit hit, waiting 30 seconds...');
+          await new Promise(resolve => setTimeout(resolve, 30000));
+          retries++;
+          consecutiveErrors++;
+        } else {
+          // Other errors, give up on this image
+          console.error(`[SmolVLM] Failed to analyze ${imagePath} after ${retries + 1} attempts`);
+          results[imagePath] = {
+            description: 'Analysis failed',
+            confidence: 0,
+            analysis: `Error: ${error.message}`,
+          };
+          consecutiveErrors++;
+          break;
+        }
       }
-    } catch (error: any) {
-      console.error(`[SmolVLM] Failed to analyze ${imagePath}:`, error.message);
-      // Continue with next image instead of failing entire batch
+    }
+    
+    // If we exhausted retries, record failure
+    if (retries >= maxRetries && !results[imagePath]) {
       results[imagePath] = {
-        description: 'Analysis failed',
+        description: 'Analysis failed after retries',
         confidence: 0,
-        analysis: `Error: ${error.message}`,
+        analysis: 'Model loading timeout or persistent API error',
       };
     }
   }
   
-  console.log(`[SmolVLM] Batch analysis complete: ${Object.keys(results).length}/${imagePaths.length} successful`);
+  const successCount = Object.values(results).filter(r => r.confidence > 0).length;
+  console.log(`[SmolVLM] Batch analysis complete: ${successCount}/${imagePaths.length} successful`);
   return results;
 }
 

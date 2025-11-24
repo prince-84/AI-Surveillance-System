@@ -111,34 +111,38 @@ Preferred communication style: Simple, everyday language.
 4. Database updated with filename, filePath, fileSize metadata
 5. Temp file returned to scheduler for processing (not deleted yet)
 6. Scheduler sets status='processing'
-7. Video processor extracts frames (0.33 FPS), runs YOLO detection
-8. Events created with annotated snapshots uploaded to storage
-9. Gemini AI generates comprehensive incident report from events
+7. Video processor extracts frames (0.33 FPS), runs SmolVLM vision-language analysis
+8. Events created with snapshot frames uploaded to storage
+9. SmolVLM generates comprehensive incident report from frame analyses
 10. Video status set to 'completed' with processedAt timestamp
 11. Scheduler cleans up temp directory in finally block
 12. On any error: status set to 'failed' with errorMessage, cleanup still occurs
 
-**Object Detection** (`server/yolo_detect.py`):
-- **Real YOLOv8n ONNX model** for accurate object detection (no mock/random data)
-- Uses ONNX Runtime for CPU inference (free, no API keys required)
-- Automatically downloads YOLOv8n model (~6MB) from Ultralytics GitHub releases
-- **Batch processing architecture**: All frames sent in one Python invocation
-- Singleton pattern: Model loads once per video, reuses for all frames (~60 frames)
-- Performance: ~3-4 seconds for 60 frames (300ms model load + 60×50ms inference)
-- Complete pipeline: Image preprocessing → ONNX inference → NMS post-processing
-- Detects 80 COCO classes: person, bicycle, car, motorcycle, truck, bus, etc.
-- Confidence filtering (default: 0.5) and IoU-based Non-Maximum Suppression (0.4)
-- Accurate bounding boxes scaled to original image dimensions
-- Creates annotated snapshots with detection overlays
-- Snapshots uploaded to object storage and linked to events
-- Robust JSON validation with stderr/stdout separation
+**SmolVLM Vision-Language Analysis** (`server/smolvlm_api.ts`):
+- **Hugging Face Inference API** with SmolVLM-256M-Instruct model (FREE tier, 1000+ requests/day)
+- Vision-language model provides rich natural language descriptions of surveillance footage
+- Replaces both YOLO object detection and Gemini report generation with single unified solution
+- API endpoint: `https://router.huggingface.co/models/HuggingFaceTB/SmolVLM-256M-Instruct` (new router endpoint)
+- Authentication via `HUGGINGFACE_API_KEY` environment variable
+- Batch processing with rate limiting (500ms delay between requests to avoid quota limits)
+- Each frame analyzed with surveillance-specific prompt:
+  - People counting, activities, clothing descriptions
+  - Vehicle detection with types, colors, positions
+  - Notable objects and unattended items
+  - Suspicious or unusual behavior patterns
+- Response format: Natural language analysis + structured confidence score + concise description
+- Fallback handling: Gracefully handles API errors, model loading delays, and quota limits
+- Cost: **FREE** (no API costs, no local dependencies)
 
 **Event Analysis Logic**:
-- Aggregates detections into meaningful security events
-- Applies business rules (e.g., ≥3 people = multiple_people event)
-- Calculates average confidence scores
-- Generates human-readable descriptions with timestamps
-- Stores event data in database with JSONB detections and thumbnail paths
+- SmolVLM natural language output parsed to determine event types
+- Keyword-based classification: person/people → person_entered/multiple_people
+- Vehicle detection from analysis mentions of car/vehicle/motorcycle
+- Suspicious activity flagged from analysis keywords (suspicious, unusual)
+- Unattended objects detected via bag/package/unattended mentions
+- Confidence scores normalized to percentage (0-100)
+- Rich JSONB detections field stores full SmolVLM analysis text
+- No annotation needed - SmolVLM provides descriptive analysis instead of bounding boxes
 
 **Camera Configuration**:
 - Database-driven camera management with CRUD operations
@@ -154,14 +158,6 @@ Preferred communication style: Simple, everyday language.
 - Endpoint: `http://127.0.0.1:1106` for token and credential retrieval
 - Private object storage configured via `PRIVATE_OBJECT_DIR` environment variable
 
-**Google Gemini AI**: Report generation using `@google/genai` SDK.
-- Model: `gemini-2.0-flash-exp` for natural language generation
-- Processes event data to create comprehensive security reports
-- Generates summaries, key findings (3-5 items), and recommendations
-- JSON response parsing with error handling
-- Graceful quota handling: Falls back to manual analysis with specific messaging when API quota is exceeded
-- User-friendly error messages distinguish quota errors from general API failures
-
 **FFmpeg**: Video frame extraction and RTSP stream download.
 - Spawned as child process via Node.js `child_process`
 - Downloads RTSP streams with Hikvision-compatible VLC settings:
@@ -175,11 +171,6 @@ Preferred communication style: Simple, everyday language.
 - Handles date/time range parameters for camera playback (ISO 8601 format)
 - Error parsing for user-friendly messages (timeout, auth failure, invalid URL, codec issues)
 
-**Python Runtime**: YOLO object detection script execution.
-- Executed via `child_process.spawn` for each frame
-- JSON-based communication for detection results
-- Error handling for script failures
-
 **Database Connection**: Neon PostgreSQL serverless.
 - WebSocket-based connection pooling
 - Connection string from `DATABASE_URL` environment variable
@@ -187,6 +178,6 @@ Preferred communication style: Simple, everyday language.
 
 **Environment Variables Required**:
 - `DATABASE_URL` - PostgreSQL connection string
-- `GEMINI_API_KEY` - Google Gemini API authentication
+- `HUGGINGFACE_API_KEY` - Hugging Face Inference API authentication (FREE tier)
 - `PRIVATE_OBJECT_DIR` - Object storage directory path
 - `NODE_ENV` - Environment mode (development/production)
