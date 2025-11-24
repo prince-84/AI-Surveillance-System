@@ -70,6 +70,13 @@ class RecordingScheduler {
           console.log(`[Scheduler] Successfully processed video ${video.id} from camera "${camera.name}"`);
         } catch (error) {
           console.error(`[Scheduler] Error processing video ${video.id}:`, error);
+          
+          await db.update(videos)
+            .set({ 
+              status: 'failed',
+              errorMessage: error instanceof Error ? error.message : 'Unknown error'
+            })
+            .where(eq(videos.id, video.id));
         }
       } catch (error) {
         console.error(`[Scheduler] Error recording segment for camera "${camera.name}":`, error);
@@ -83,9 +90,9 @@ class RecordingScheduler {
 
   stop() {
     console.log('[Scheduler] Stopping automatic recording system');
-    for (const [cameraId, interval] of this.intervals) {
+    this.intervals.forEach((interval, cameraId) => {
       clearInterval(interval);
-    }
+    });
     this.intervals.clear();
     this.isRunning = false;
   }
