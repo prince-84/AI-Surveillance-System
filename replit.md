@@ -122,13 +122,16 @@ Preferred communication style: Simple, everyday language.
 - **Real YOLOv8n ONNX model** for accurate object detection (no mock/random data)
 - Uses ONNX Runtime for CPU inference (free, no API keys required)
 - Automatically downloads YOLOv8n model (~6MB) from Ultralytics GitHub releases
-- Singleton pattern: Model loads once per process and reuses for all frames
+- **Batch processing architecture**: All frames sent in one Python invocation
+- Singleton pattern: Model loads once per video, reuses for all frames (~60 frames)
+- Performance: ~3-4 seconds for 60 frames (300ms model load + 60×50ms inference)
 - Complete pipeline: Image preprocessing → ONNX inference → NMS post-processing
 - Detects 80 COCO classes: person, bicycle, car, motorcycle, truck, bus, etc.
 - Confidence filtering (default: 0.5) and IoU-based Non-Maximum Suppression (0.4)
 - Accurate bounding boxes scaled to original image dimensions
 - Creates annotated snapshots with detection overlays
 - Snapshots uploaded to object storage and linked to events
+- Robust JSON validation with stderr/stdout separation
 
 **Event Analysis Logic**:
 - Aggregates detections into meaningful security events
