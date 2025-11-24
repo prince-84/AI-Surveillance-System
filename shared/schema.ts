@@ -37,6 +37,7 @@ export const events = pgTable("events", {
   description: text("description").notNull(),
   frameNumber: integer("frame_number").notNull(),
   framePath: text("frame_path"),
+  thumbnailPath: text("thumbnail_path"),
   detections: jsonb("detections").notNull(),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });

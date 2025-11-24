@@ -5,6 +5,7 @@ import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";
 import { fileURLToPath } from "url";
+import sharp from "sharp";
 import { storage } from "./storage";
 import { ObjectStorageService } from "./objectStorage";
 import { generateIncidentReport } from "./geminiService";
@@ -125,6 +126,47 @@ async function runYOLO(framePath: string): Promise<Detection[]> {
   });
 }
 
+async function annotateImage(framePath: string, detections: Detection[], outputPath: string): Promise<void> {
+  const image = sharp(framePath);
+  const metadata = await image.metadata();
+  const width = metadata.width || 640;
+  const height = metadata.height || 480;
+
+  // Create SVG overlay with bounding boxes
+  const svgElements = detections.map(det => {
+    const color = det.class === 'person' ? '#00FF00' : det.class.includes('vehicle') || det.class.includes('car') ? '#FF0000' : '#FFFF00';
+    const x = det.bbox.x;
+    const y = det.bbox.y;
+    const w = det.bbox.width;
+    const h = det.bbox.height;
+    
+    return `
+      <rect x="${x}" y="${y}" width="${w}" height="${h}" 
+            fill="none" stroke="${color}" stroke-width="3"/>
+      <text x="${x}" y="${y - 5}" 
+            font-family="Arial" font-size="16" font-weight="bold"
+            fill="${color}" stroke="#000" stroke-width="1">
+        ${det.class} ${Math.round(det.confidence * 100)}%
+      </text>
+    `;
+  }).join('');
+
+  const svg = `
+    <svg width="${width}" height="${height}">
+      ${svgElements}
+    </svg>
+  `;
+
+  // Composite SVG overlay onto the image
+  await image
+    .composite([{
+      input: Buffer.from(svg),
+      top: 0,
+      left: 0
+    }])
+    .toFile(outputPath);
+}
+
 async function getVideoDuration(videoPath: string): Promise<number> {
   try {
     const { stdout } = await execPromise(
@@ -150,10 +192,15 @@ export async function processVideo(videoId: string, videoPath: string) {
     
     try {
       console.log('Extracting frames...');
-      const frames = await extractFrames(videoPath, tempDir, 0.5);
+      const frames = await extractFrames(videoPath, tempDir, 0.33);
+      
+      // Create directory for annotated snapshots
+      const snapshotsDir = path.join(tempDir, 'snapshots');
+      fs.mkdirSync(snapshotsDir, { recursive: true });
       
       console.log(`Processing ${frames.length} frames...`);
       const allEvents: any[] = [];
+      const objectStorage = new ObjectStorageService();
       
       for (let i = 0; i < frames.length; i++) {
         const framePath = frames[i];
@@ -166,6 +213,25 @@ export async function processVideo(videoId: string, videoPath: string) {
           const eventData = analyzeDetections(detections, frameNumber, timestamp);
           
           if (eventData) {
+            // Create annotated snapshot with bounding boxes
+            const snapshotFilename = `event_${videoId}_${frameNumber}_${Date.now()}.jpg`;
+            const snapshotPath = path.join(snapshotsDir, snapshotFilename);
+            
+            console.log(`[SNAPSHOT] Creating annotated snapshot: ${snapshotFilename}`);
+            await annotateImage(framePath, detections, snapshotPath);
+            console.log(`[SNAPSHOT] Annotated image created at: ${snapshotPath}`);
+            
+            // Upload snapshot to object storage
+            const snapshotBuffer = fs.readFileSync(snapshotPath);
+            const storagePath = `events/${snapshotFilename}`;
+            console.log(`[SNAPSHOT] Uploading to storage path: ${storagePath}`);
+            const uploadedPath = await objectStorage.uploadFile(storagePath, snapshotBuffer, 'image/jpeg');
+            console.log(`[SNAPSHOT] Successfully uploaded to: ${uploadedPath}`);
+            
+            // Create accessible URL for frontend
+            const thumbnailUrl = `/api/files/${storagePath}`;
+            console.log(`[SNAPSHOT] Thumbnail URL for DB: ${thumbnailUrl}`);
+            
             const event = await storage.createEvent({
               videoId,
               type: eventData.type as any,
@@ -174,6 +240,7 @@ export async function processVideo(videoId: string, videoPath: string) {
               description: eventData.description,
               frameNumber,
               framePath: null,
+              thumbnailPath: thumbnailUrl,
               detections: detections as any,
             });
             

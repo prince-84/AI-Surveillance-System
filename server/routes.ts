@@ -83,7 +83,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Start processing asynchronously
       processVideo(video.id, tempVideoPath).finally(() => {
-        fs.rmSync(tempDir, { recursive: true, force: true });
+        if (tempDir) {
+          fs.rmSync(tempDir, { recursive: true, force: true });
+        }
       });
 
       res.json({ success: true, videoId: video.id });
@@ -236,7 +238,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Start processing asynchronously
       processVideo(video.id, tempVideoPath).finally(() => {
-        fs.rmSync(tempDir, { recursive: true, force: true });
+        if (tempDir) {
+          fs.rmSync(tempDir, { recursive: true, force: true });
+        }
       });
 
       res.json({ success: true, videoId: video.id });
@@ -322,6 +326,34 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error("Error fetching report:", error);
       res.status(500).json({ error: "Failed to fetch report" });
+    }
+  });
+
+  // Serve files from object storage (snapshots, videos, etc.)
+  app.get("/api/files/*", async (req, res) => {
+    try {
+      // Extract file path from URL (everything after /api/files/)
+      const relativePath = req.path.replace('/api/files/', '');
+      if (!relativePath) {
+        return res.status(400).json({ error: "File path is required" });
+      }
+
+      // Prepend PRIVATE_OBJECT_DIR to get full storage path
+      const privateObjectDir = objectStorage.getPrivateObjectDir();
+      const fullPath = `${privateObjectDir}/${relativePath}`;
+      
+      console.log(`[FILE SERVE] Requested URL: ${req.path}`);
+      console.log(`[FILE SERVE] Relative path: ${relativePath}`);
+      console.log(`[FILE SERVE] Private object dir: ${privateObjectDir}`);
+      console.log(`[FILE SERVE] Full storage path: ${fullPath}`);
+      
+      const file = await objectStorage.getFile(fullPath);
+      await objectStorage.downloadObject(file, res);
+    } catch (error) {
+      console.error(`[FILE SERVE ERROR] Path: ${req.path}`, error);
+      if (!res.headersSent) {
+        res.status(404).json({ error: "File not found" });
+      }
     }
   });
 

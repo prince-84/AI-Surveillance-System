@@ -140,6 +140,18 @@ export default function EventsPage() {
                   </div>
                 </div>
                 
+                {event.thumbnailPath && (
+                  <div className="mt-3 mb-3">
+                    <img 
+                      src={event.thumbnailPath} 
+                      alt={`Event snapshot - ${event.description}`}
+                      className="w-full rounded-lg border"
+                      data-testid={`snapshot-${event.id}`}
+                      loading="lazy"
+                    />
+                  </div>
+                )}
+                
                 <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm mt-3">
                   <div>
                     <p className="text-xs text-muted-foreground">Confidence</p>
