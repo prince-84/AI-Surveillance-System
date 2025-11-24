@@ -2,7 +2,14 @@
 
 ## Overview
 
-This is an AI-powered video surveillance analysis system that allows users to upload recorded surveillance videos, automatically detects objects and events using computer vision, and generates comprehensive incident reports using AI. The system processes videos to identify people, vehicles, and suspicious activities, then creates detailed security reports with recommendations.
+This is an AI-powered video surveillance analysis system that allows users to upload recorded surveillance videos OR download footage directly from RTSP cameras with date/time range selection. The system automatically detects objects and events using computer vision, and generates comprehensive incident reports using AI. It processes videos to identify people, vehicles, and suspicious activities, then creates detailed security reports with recommendations.
+
+**Key Features:**
+- File upload support for MP4 videos (up to 500MB)
+- RTSP camera stream download with date/time range selection (up to 2 hours)
+- Automatic object detection using YOLO
+- Event timeline with detected activities
+- AI-generated incident reports using Google Gemini
 
 ## User Preferences
 
@@ -49,6 +56,7 @@ Preferred communication style: Simple, everyday language.
 - `GET /api/videos` - Retrieve all videos
 - `GET /api/videos/:id` - Retrieve single video details
 - `POST /api/videos/upload` - Upload new video (multipart/form-data, 500MB limit)
+- `POST /api/videos/rtsp` - Download RTSP stream with date/time range (JSON body with rtspUrl, startDateTime, endDateTime)
 - `GET /api/events` - Retrieve all events
 - `GET /api/events?videoId=:id` - Retrieve events for specific video
 - `GET /api/reports` - Retrieve all reports
@@ -79,7 +87,7 @@ Preferred communication style: Simple, everyday language.
 
 ### Video Processing Pipeline
 
-**Processing Flow**:
+**Processing Flow (File Upload)**:
 1. Video upload via multipart form data
 2. File stored to object storage (Google Cloud Storage via Replit sidecar)
 3. Video status updated to "processing"
@@ -88,6 +96,13 @@ Preferred communication style: Simple, everyday language.
 6. Detection results aggregated into events based on thresholds (e.g., multiple people detected)
 7. Events stored in database with frame references
 8. Video status updated to "completed" or "failed"
+
+**Processing Flow (RTSP Stream)**:
+1. User provides RTSP URL with start and end date/time
+2. Server validates inputs (start < end, max 2 hours duration)
+3. FFmpeg downloads stream segment using RTSP protocol with TCP transport
+4. Downloaded MP4 file stored to object storage
+5. Follows same processing pipeline as file upload (frames → YOLO → events → report)
 
 **Object Detection**: Currently using mock YOLO implementation for demonstration. Production deployment would integrate:
 - Real YOLO model (Ultralytics YOLO or TensorFlow)
@@ -113,10 +128,12 @@ Preferred communication style: Simple, everyday language.
 - Generates summaries, key findings (3-5 items), and recommendations
 - JSON response parsing with error handling
 
-**FFmpeg**: Video frame extraction for processing pipeline.
+**FFmpeg**: Video frame extraction and RTSP stream download.
 - Spawned as child process via Node.js `child_process`
+- Downloads RTSP streams with `-rtsp_transport tcp` for reliability
 - Extracts frames at specified intervals (1 FPS default)
 - Temporary file storage in OS temp directory
+- Handles date/time range parameters for camera playback
 
 **Python Runtime**: YOLO object detection script execution.
 - Executed via `child_process.spawn` for each frame
