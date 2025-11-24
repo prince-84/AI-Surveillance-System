@@ -145,15 +145,24 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       console.log(`Downloading RTSP stream: ${fullRtspUrl} (duration: ${durationSeconds}s)`);
 
-      // Download RTSP stream using FFmpeg
+      // Download RTSP stream using FFmpeg with Hikvision-compatible settings
+      // Hikvision cameras require VLC-style RTSP handshake for time-based playback
       await new Promise<void>((resolve, reject) => {
         const ffmpeg = spawn('ffmpeg', [
+          // Spoof VLC user-agent for Hikvision compatibility
+          '-user_agent', 'LibVLC/3.0.20 (LIVE555 Streaming Media v2018.02.18)',
+          // Force TCP interleaving (required for Hikvision playback)
           '-rtsp_transport', 'tcp',
+          '-rtsp_flags', 'prefer_tcp',
+          // Extended timeout for playback stream initialization (60 seconds in microseconds)
+          '-timeout', '60000000',
+          // Use wall clock timestamps for accurate playback positioning
+          '-use_wallclock_as_timestamps', '1',
           '-i', fullRtspUrl,
           '-c:v', 'copy',        // Copy video without re-encoding (fast)
           '-c:a', 'aac',         // Convert audio to AAC (MP4 compatible)
           '-b:a', '128k',        // Audio bitrate
-          '-t', String(durationSeconds), // Use actual duration
+          '-t', String(durationSeconds), // Duration limit
           tempVideoPath
         ]);
 
