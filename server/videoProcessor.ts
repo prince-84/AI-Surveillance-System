@@ -81,7 +81,9 @@ function formatTime(seconds: number): string {
   return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
-async function extractFrames(videoPath: string, outputDir: string, fps: number = 1): Promise<string[]> {
+async function extractFrames(videoPath: string, outputDir: string, fps: number = 0.33): Promise<string[]> {
+  // Extract 1 frame every 3 seconds (0.33 FPS) for optimal balance between speed and accuracy
+  // Surveillance events typically last 5+ seconds, so this captures all important activity
   await execPromise(`ffmpeg -i "${videoPath}" -vf fps=${fps} "${outputDir}/frame_%04d.jpg"`);
   
   const files = fs.readdirSync(outputDir).filter(f => f.startsWith('frame_'));
