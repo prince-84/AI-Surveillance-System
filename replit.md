@@ -8,7 +8,7 @@ This is an AI-powered automated video surveillance analysis system that continuo
 - Automatic RTSP camera recording at configurable intervals (60-7200 seconds)
 - Multi-camera support with database-driven configuration
 - Date-organized video storage (videos/YYYY-MM-DD/)
-- Automatic object detection using YOLO (mock implementation)
+- Automatic object detection using OpenCV contour detection and image analysis
 - Event timeline with detected activities and date range filtering
 - AI-generated incident reports using Google Gemini with date range filtering
 - Background scheduler for continuous surveillance recording
@@ -118,12 +118,14 @@ Preferred communication style: Simple, everyday language.
 11. Scheduler cleans up temp directory in finally block
 12. On any error: status set to 'failed' with errorMessage, cleanup still occurs
 
-**Object Detection** (`server/videoProcessor.ts`):
-- Currently using mock YOLO implementation for demonstration
-- Production would integrate real YOLO model (Ultralytics or TensorFlow)
-- Object classes: person, car, bag, bicycle, motorcycle, truck
-- Confidence scoring and bounding box coordinates
-- Creates annotated snapshots with detection overlays
+**Object Detection** (`server/yolo_detect.py`):
+- Hybrid computer vision approach using OpenCV contour detection and PIL image analysis
+- Analyzes actual image content instead of generating random detections
+- OpenCV method: Uses edge detection, contour finding, and classification based on aspect ratio and position
+- PIL fallback: Analyzes brightness variance and image grid for object presence
+- Object classes detected: person, car, motorcycle, bag, bicycle, truck, unknown
+- Confidence scoring based on detection method and object characteristics
+- Creates annotated snapshots with detection overlays showing actual bounding boxes
 - Snapshots uploaded to object storage and linked to events
 
 **Event Analysis Logic**:
