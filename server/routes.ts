@@ -95,6 +95,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   // Process RTSP stream
   app.post("/api/videos/rtsp", async (req, res) => {
+    let tempDir: string | null = null;
+    
     try {
       const { rtspUrl, startDateTime, endDateTime } = req.body;
 
@@ -140,7 +142,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const fullRtspUrl = `${rtspUrl}${separator}starttime=${startTime}&endtime=${endTime}`;
 
       const filename = `rtsp-${Date.now()}.mp4`;
-      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rtsp-download-'));
+      tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rtsp-download-'));
       const tempVideoPath = path.join(tempDir, filename);
 
       console.log(`Downloading RTSP stream: ${fullRtspUrl} (duration: ${durationSeconds}s)`);
@@ -175,7 +177,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
         ffmpeg.on('close', (code) => {
           if (code !== 0) {
             console.error('FFmpeg error:', errorOutput);
-            reject(new Error(`FFmpeg failed with code ${code}`));
+            
+            // Parse common FFmpeg errors for better user feedback
+            let errorMessage = 'Failed to download RTSP stream';
+            if (errorOutput.includes('Connection timed out')) {
+              errorMessage = 'Camera connection timed out. Please check if camera is accessible.';
+            } else if (errorOutput.includes('404 Not Found') || errorOutput.includes('method OPTIONS failed')) {
+              errorMessage = 'Invalid RTSP URL or camera path. Please verify the URL is correct.';
+            } else if (errorOutput.includes('401') || errorOutput.includes('403')) {
+              errorMessage = 'Authentication failed. Please check camera username and password.';
+            } else if (errorOutput.includes('codec') && errorOutput.includes('not currently supported')) {
+              errorMessage = 'Camera video format not supported. Please try a different camera or encoding setting.';
+            }
+            
+            reject(new Error(errorMessage));
           } else {
             console.log('FFmpeg download completed successfully');
             resolve();
@@ -188,10 +203,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
         });
       });
 
+      // Validate downloaded file
+      const fileStats = fs.statSync(tempVideoPath);
+      const fileSize = fileStats.size;
+
+      // Check if file is empty (download failed)
+      if (fileSize === 0) {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+        return res.status(500).json({ 
+          error: "Camera connection failed. Please check: 1) Camera is online, 2) RTSP URL is correct, 3) Time range has recorded data" 
+        });
+      }
+
       // Read the downloaded file
       const fileBuffer = fs.readFileSync(tempVideoPath);
-      const fileSize = fs.statSync(tempVideoPath).size;
-
       const filePath = `videos/${filename}`;
       
       // Upload to object storage
@@ -217,7 +242,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.json({ success: true, videoId: video.id });
     } catch (error) {
       console.error("Error processing RTSP stream:", error);
-      res.status(500).json({ error: "Failed to process RTSP stream" });
+      
+      // Clean up temp directory if it exists
+      if (tempDir) {
+        try {
+          fs.rmSync(tempDir, { recursive: true, force: true });
+        } catch (cleanupError) {
+          console.error("Failed to cleanup temp directory:", cleanupError);
+        }
+      }
+      
+      // Send specific error message if available
+      const errorMessage = error instanceof Error ? error.message : "Failed to process RTSP stream";
+      res.status(500).json({ error: errorMessage });
     }
   });
 

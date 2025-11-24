@@ -127,13 +127,21 @@ Preferred communication style: Simple, everyday language.
 - Processes event data to create comprehensive security reports
 - Generates summaries, key findings (3-5 items), and recommendations
 - JSON response parsing with error handling
+- Graceful quota handling: Falls back to manual analysis with specific messaging when API quota is exceeded
+- User-friendly error messages distinguish quota errors from general API failures
 
 **FFmpeg**: Video frame extraction and RTSP stream download.
 - Spawned as child process via Node.js `child_process`
-- Downloads RTSP streams with `-rtsp_transport tcp` for reliability
+- Downloads RTSP streams with Hikvision-compatible VLC settings:
+  - `-user_agent LibVLC/3.0.20` - Spoofs VLC user-agent for Hikvision playback compatibility
+  - `-rtsp_transport tcp` + `-rtsp_flags prefer_tcp` - Forces TCP interleaving (required for Hikvision)
+  - `-timeout 60000000` - 60-second timeout for stream initialization (Hikvision needs ~30s to start playback)
+  - `-use_wallclock_as_timestamps 1` - Accurate timestamp positioning for time-based playback
+  - Audio conversion: pcm_mulaw → AAC for MP4 container compatibility
 - Extracts frames at specified intervals (1 FPS default)
-- Temporary file storage in OS temp directory
-- Handles date/time range parameters for camera playback
+- Temporary file storage in OS temp directory with automatic cleanup
+- Handles date/time range parameters for camera playback (ISO 8601 format)
+- Error parsing for user-friendly messages (timeout, auth failure, invalid URL, codec issues)
 
 **Python Runtime**: YOLO object detection script execution.
 - Executed via `child_process.spawn` for each frame

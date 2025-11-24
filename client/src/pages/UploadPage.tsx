@@ -57,14 +57,8 @@ export default function UploadPage() {
 
   const rtspMutation = useMutation({
     mutationFn: async (data: { rtspUrl: string; startDateTime: string; endDateTime: string }) => {
-      const response = await apiRequest("/api/videos/rtsp", {
-        method: "POST",
-        body: JSON.stringify(data),
-        headers: {
-          "Content-Type": "application/json",
-        },
-      });
-      return response;
+      const response = await apiRequest("POST", "/api/videos/rtsp", data);
+      return response.json();
     },
     onSuccess: () => {
       toast({
@@ -77,10 +71,12 @@ export default function UploadPage() {
       setEndDateTime("");
       setLocation("/videos");
     },
-    onError: () => {
+    onError: (error: any) => {
+      // Show specific error message from backend if available
+      const errorMessage = error?.message || "There was an error processing the RTSP stream. Please check your URL and try again.";
       toast({
-        title: "Processing failed",
-        description: "There was an error processing the RTSP stream. Please check your URL and try again.",
+        title: "RTSP Download Failed",
+        description: errorMessage,
         variant: "destructive",
       });
     },

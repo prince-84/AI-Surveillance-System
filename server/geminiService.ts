@@ -59,17 +59,30 @@ Format your response as JSON with the following structure:
       keyFindings: Array.isArray(result.keyFindings) ? result.keyFindings : [],
       recommendations: result.recommendations || "Continue monitoring as usual.",
     };
-  } catch (error) {
+  } catch (error: any) {
     console.error("Gemini API error:", error);
     
+    // Check if it's a quota/rate limit error
+    // @google/genai SDK throws errors with message in error.cause.message
+    const errorMessage = error?.cause?.message || error?.message || '';
+    const isQuotaError = errorMessage.toLowerCase().includes('quota') || 
+                         errorMessage.toLowerCase().includes('rate limit') ||
+                         error?.statusCode === 429;
+    
+    const summary = isQuotaError
+      ? `AI report generation temporarily unavailable (API quota exceeded). Manual analysis of ${events.length} detected events in surveillance footage. Events include: ${Array.from(new Set(events.map(e => e.type))).join(", ")}.`
+      : `Analysis of ${events.length} detected events in surveillance footage. Events include: ${Array.from(new Set(events.map(e => e.type))).join(", ")}.`;
+    
     return {
-      summary: `Analysis of ${events.length} detected events in surveillance footage. Events include: ${Array.from(new Set(events.map(e => e.type))).join(", ")}.`,
+      summary,
       keyFindings: [
         `Total of ${events.length} security events detected`,
         `Event types: ${Array.from(new Set(events.map(e => e.type))).join(", ")}`,
         `Average confidence: ${Math.round(events.reduce((sum, e) => sum + e.confidence, 0) / events.length)}%`,
       ],
-      recommendations: "Continue monitoring and review unusual activity patterns.",
+      recommendations: isQuotaError 
+        ? "AI analysis temporarily unavailable. Please review the detected events manually and check back later for AI-powered insights."
+        : "Continue monitoring and review unusual activity patterns.",
     };
   }
 }
