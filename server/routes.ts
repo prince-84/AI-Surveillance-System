@@ -329,6 +329,63 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Camera Configuration CRUD
+  app.get("/api/cameras", async (req, res) => {
+    try {
+      const cameras = await storage.getAllCameras();
+      res.json(cameras);
+    } catch (error) {
+      console.error("Error fetching cameras:", error);
+      res.status(500).json({ error: "Failed to fetch cameras" });
+    }
+  });
+
+  app.get("/api/cameras/:id", async (req, res) => {
+    try {
+      const camera = await storage.getCamera(req.params.id);
+      if (!camera) {
+        return res.status(404).json({ error: "Camera not found" });
+      }
+      res.json(camera);
+    } catch (error) {
+      console.error("Error fetching camera:", error);
+      res.status(500).json({ error: "Failed to fetch camera" });
+    }
+  });
+
+  app.post("/api/cameras", async (req, res) => {
+    try {
+      const camera = await storage.createCamera(req.body);
+      res.json(camera);
+    } catch (error) {
+      console.error("Error creating camera:", error);
+      res.status(500).json({ error: "Failed to create camera" });
+    }
+  });
+
+  app.patch("/api/cameras/:id", async (req, res) => {
+    try {
+      const camera = await storage.updateCamera(req.params.id, req.body);
+      if (!camera) {
+        return res.status(404).json({ error: "Camera not found" });
+      }
+      res.json(camera);
+    } catch (error) {
+      console.error("Error updating camera:", error);
+      res.status(500).json({ error: "Failed to update camera" });
+    }
+  });
+
+  app.delete("/api/cameras/:id", async (req, res) => {
+    try {
+      await storage.deleteCamera(req.params.id);
+      res.json({ success: true });
+    } catch (error) {
+      console.error("Error deleting camera:", error);
+      res.status(500).json({ error: "Failed to delete camera" });
+    }
+  });
+
   // Serve files from object storage (snapshots, videos, etc.)
   app.get("/api/files/*", async (req, res) => {
     try {

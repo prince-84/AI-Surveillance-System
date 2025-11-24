@@ -1,8 +1,15 @@
-import { videos, events, reports, type Video, type Event, type Report, type InsertVideo, type InsertEvent, type InsertReport } from "@shared/schema";
+import { videos, events, reports, cameraConfig, type Video, type Event, type Report, type CameraConfig, type InsertVideo, type InsertEvent, type InsertReport, type InsertCameraConfig } from "@shared/schema";
 import { db } from "./db";
 import { eq, desc } from "drizzle-orm";
 
 export interface IStorage {
+  // Camera Configuration
+  getCamera(id: string): Promise<CameraConfig | undefined>;
+  getAllCameras(): Promise<CameraConfig[]>;
+  createCamera(camera: InsertCameraConfig): Promise<CameraConfig>;
+  updateCamera(id: string, updates: Partial<Omit<CameraConfig, 'id' | 'createdAt'>>): Promise<CameraConfig | undefined>;
+  deleteCamera(id: string): Promise<void>;
+  
   // Videos
   getVideo(id: string): Promise<Video | undefined>;
   getAllVideos(): Promise<Video[]>;
@@ -23,6 +30,34 @@ export interface IStorage {
 }
 
 export class DatabaseStorage implements IStorage {
+  // Camera Configuration
+  async getCamera(id: string): Promise<CameraConfig | undefined> {
+    const [camera] = await db.select().from(cameraConfig).where(eq(cameraConfig.id, id));
+    return camera || undefined;
+  }
+
+  async getAllCameras(): Promise<CameraConfig[]> {
+    return await db.select().from(cameraConfig).orderBy(desc(cameraConfig.createdAt));
+  }
+
+  async createCamera(insertCamera: InsertCameraConfig): Promise<CameraConfig> {
+    const [camera] = await db.insert(cameraConfig).values(insertCamera).returning();
+    return camera;
+  }
+
+  async updateCamera(id: string, updates: Partial<Omit<CameraConfig, 'id' | 'createdAt'>>): Promise<CameraConfig | undefined> {
+    const [camera] = await db
+      .update(cameraConfig)
+      .set({ ...updates, updatedAt: new Date() } as any)
+      .where(eq(cameraConfig.id, id))
+      .returning();
+    return camera || undefined;
+  }
+
+  async deleteCamera(id: string): Promise<void> {
+    await db.delete(cameraConfig).where(eq(cameraConfig.id, id));
+  }
+
   // Videos
   async getVideo(id: string): Promise<Video | undefined> {
     const [video] = await db.select().from(videos).where(eq(videos.id, id));
