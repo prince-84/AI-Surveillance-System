@@ -122,7 +122,7 @@ Preferred communication style: Simple, everyday language.
 - **Hugging Face Inference API** with SmolVLM-256M-Instruct model (FREE tier, 1000+ requests/day)
 - Vision-language model provides rich natural language descriptions of surveillance footage
 - Replaces both YOLO object detection and Gemini report generation with single unified solution
-- API endpoint: `https://router.huggingface.co/models/HuggingFaceTB/SmolVLM-256M-Instruct` (new router endpoint)
+- API endpoint: `https://api-inference.huggingface.co/models/HuggingFaceTB/SmolVLM-256M-Instruct`
 - Authentication via `HUGGINGFACE_API_KEY` environment variable
 - Batch processing with rate limiting (500ms delay between requests to avoid quota limits)
 - Each frame analyzed with surveillance-specific prompt:

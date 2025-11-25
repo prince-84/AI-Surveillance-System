@@ -1,7 +1,7 @@
 import fs from 'fs';
 
-// SmolVLM Inference API via Hugging Face (NEW router endpoint)
-const HF_API_URL = "https://router.huggingface.co/models/HuggingFaceTB/SmolVLM-256M-Instruct";
+// SmolVLM Inference API via Hugging Face
+const HF_API_URL = "https://api-inference.huggingface.co/models/HuggingFaceTB/SmolVLM-256M-Instruct";
 const HF_API_KEY = process.env.HUGGINGFACE_API_KEY;
 
 export interface SmolVLMDetection {
@@ -67,6 +67,7 @@ Provide a concise security-focused description.`;
     }
 
     const result = await response.json();
+    console.log('[SmolVLM] Raw API response:', JSON.stringify(result).substring(0, 500));
     
     // Extract generated text from response
     let analysis = '';
@@ -75,6 +76,7 @@ Provide a concise security-focused description.`;
     } else if (result.generated_text) {
       analysis = result.generated_text;
     } else {
+      console.error('[SmolVLM] Unexpected response format. Full response:', JSON.stringify(result));
       throw new Error('Unexpected response format from SmolVLM API');
     }
 
