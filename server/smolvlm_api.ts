@@ -32,7 +32,9 @@ Provide a concise security-focused description.`;
     const args = [pythonScript, imagePath, prompt || defaultPrompt];
     
     const result = await new Promise<SmolVLMDetection>((resolve, reject) => {
-      const python = spawn('python3', args);
+      // Use 'python' on Windows, 'python3' on Linux/Mac
+      const pythonCommand = process.platform === 'win32' ? 'python' : 'python3';
+      const python = spawn(pythonCommand, args);
       let stdout = '';
       let stderr = '';
       

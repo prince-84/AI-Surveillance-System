@@ -188,19 +188,26 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ error: "File path is required" });
       }
 
-      // Prepend PRIVATE_OBJECT_DIR to get full storage path
-      const privateObjectDir = objectStorage.getPrivateObjectDir();
-      const fullPath = `${privateObjectDir}/${relativePath}`;
+      console.log(`[FILE SERVE] Requested: ${relativePath}, isLocal: ${objectStorage.isLocal()}`);
       
-      console.log(`[FILE SERVE] Requested URL: ${req.path}`);
-      console.log(`[FILE SERVE] Relative path: ${relativePath}`);
-      console.log(`[FILE SERVE] Private object dir: ${privateObjectDir}`);
-      console.log(`[FILE SERVE] Full storage path: ${fullPath}`);
-      
-      const file = await objectStorage.getFile(fullPath);
-      await objectStorage.downloadObject(file, res);
-    } catch (error) {
-      console.error(`[FILE SERVE ERROR] Path: ${req.path}`, error);
+      if (objectStorage.isLocal()) {
+        // Local storage: serve from local file system
+        console.log(`[FILE SERVE] Looking for local file: ${relativePath}`);
+        const file = await objectStorage.getFile(relativePath);
+        console.log(`[FILE SERVE] Found file: ${file}`);
+        await objectStorage.downloadObject(file, res);
+      } else {
+        // Replit: Prepend PRIVATE_OBJECT_DIR to get full storage path
+        const privateObjectDir = objectStorage.getPrivateObjectDir();
+        const fullPath = `${privateObjectDir}/${relativePath}`;
+        
+        console.log(`[FILE SERVE] Full storage path: ${fullPath}`);
+        
+        const file = await objectStorage.getFile(fullPath);
+        await objectStorage.downloadObject(file, res);
+      }
+    } catch (error: any) {
+      console.error(`[FILE SERVE ERROR] Path: ${req.path}, Error: ${error.message}`);
       if (!res.headersSent) {
         res.status(404).json({ error: "File not found" });
       }
